@@ -3830,3 +3830,35 @@ QMenu::item:selected {
 #XdjFxBeatRow { background: transparent; padding: 0 12px; qproperty-layoutSpacing: 6; }
 #XdjFxBeatCaption { background: transparent; color: #9fdcff; font-size: 12px; }
 #XdjFxBeat { background: transparent; color: #8fe9ff; font-size: 18px; qproperty-alignment: 'AlignRight | AlignVCenter'; }
+
+/* Stem preparation queue in the BROWSE header (patch 0004). */
+#RX3BrowserHeader QLabel#RX3StemStatus {
+  background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+      stop:0 #e3faff, stop:0.45 #8fe3ff, stop:0.5 #33b6ee, stop:1 #7fdcff);
+  color: #04182a;
+  border: 1px solid #ffffff;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: bold;
+  padding: 2px 10px;
+}
+
+/* Stem tags in the DECK panels (2.6 stem tracks). */
+#WaveformInfo_Stems { background: transparent; padding: 0 8px; qproperty-layoutSpacing: 4; }
+#WaveformInfoStemTag {
+  background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+      stop:0 #ffe6f4, stop:0.45 #ff9ad5, stop:0.5 #ff5fb4, stop:1 #ff9ad5);
+  color: #2b0420;
+  border: 1px solid #ffffff;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: bold;
+  padding: 0;
+}
+/* Muted: a dark glass pill. */
+#WaveformInfoStemTag[displayValue="1"] {
+  background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+      stop:0 #2a3550, stop:0.46 #141b2b, stop:0.5 #0a0e18, stop:1 #121a2a);
+  color: #6b7385;
+  border: 1px solid rgba(255, 138, 200, 0.30);
+}

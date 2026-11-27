@@ -59,6 +59,37 @@
                   </NumberPos>
                 </Children>
               </WidgetGroup>
+              <!-- Stem tracks (Mixxx 2.6): INST / BASS / DRUM / VOC in the order of
+                   the A / B / C / CALL buttons in STEMS mode. Tap to mute; a muted
+                   stem dims. Shown only while the deck has stems. -->
+              <WidgetGroup>
+                <ObjectName>WaveformInfo_Stems</ObjectName>
+                <Layout>horizontal</Layout>
+                <Size>0me,30me</Size>
+                <Connection><ConfigKey>[Channel<Variable name="channel"/>],stem_count</ConfigKey><BindProperty>visible</BindProperty></Connection>
+                <Children>
+                  <PushButton>
+                    <ObjectName>WaveformInfoStemTag</ObjectName><Size>0me,22f</Size><NumberStates>2</NumberStates>
+                    <State><Number>0</Number><Text>INST</Text></State><State><Number>1</Number><Text>INST</Text></State>
+                    <Connection><ConfigKey>[Channel<Variable name="channel"/>_Stem3],mute</ConfigKey></Connection>
+                  </PushButton>
+                  <PushButton>
+                    <ObjectName>WaveformInfoStemTag</ObjectName><Size>0me,22f</Size><NumberStates>2</NumberStates>
+                    <State><Number>0</Number><Text>BASS</Text></State><State><Number>1</Number><Text>BASS</Text></State>
+                    <Connection><ConfigKey>[Channel<Variable name="channel"/>_Stem2],mute</ConfigKey></Connection>
+                  </PushButton>
+                  <PushButton>
+                    <ObjectName>WaveformInfoStemTag</ObjectName><Size>0me,22f</Size><NumberStates>2</NumberStates>
+                    <State><Number>0</Number><Text>DRUM</Text></State><State><Number>1</Number><Text>DRUM</Text></State>
+                    <Connection><ConfigKey>[Channel<Variable name="channel"/>_Stem1],mute</ConfigKey></Connection>
+                  </PushButton>
+                  <PushButton>
+                    <ObjectName>WaveformInfoStemTag</ObjectName><Size>0me,22f</Size><NumberStates>2</NumberStates>
+                    <State><Number>0</Number><Text>VOC</Text></State><State><Number>1</Number><Text>VOC</Text></State>
+                    <Connection><ConfigKey>[Channel<Variable name="channel"/>_Stem4],mute</ConfigKey></Connection>
+                  </PushButton>
+                </Children>
+              </WidgetGroup>
               <WidgetGroup>
                 <ObjectName>WaveformInfo_Jump_Container</ObjectName>
                 <Connection><ConfigKey>[Channel<Variable name="channel"/>],loop_enabled</ConfigKey><BindProperty>visible</BindProperty></Connection>

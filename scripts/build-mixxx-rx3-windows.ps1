@@ -83,7 +83,7 @@ try {
     }
     $source = Join-Path $WorkRoot 'mixxx-dfec39a465b43fa80646083086b1f1cf4ed501c3'
     $patches = @(Get-ChildItem (Join-Path $projectRoot 'patches\00[0-9][0-9]-*.patch') | Sort-Object Name)
-    if ($patches.Count -ne 3) { throw 'One of the three NauticMixxx 2.6 patches is missing.' }
+    if ($patches.Count -ne 4) { throw 'One of the four NauticMixxx 2.6 patches is missing.' }
     $patchState = ($patches | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join ','
     if (-not (Test-Path $source)) {
         Invoke-Checked -File tar -Arguments @('-xzf', $sourceArchive, '-C', $WorkRoot)

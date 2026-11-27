@@ -1,0 +1,364 @@
+diff --git a/src/engine/cachingreader/cachingreaderworker.cpp b/src/engine/cachingreader/cachingreaderworker.cpp
+index a262b03..3ca2c62 100644
+--- a/src/engine/cachingreader/cachingreaderworker.cpp
++++ b/src/engine/cachingreader/cachingreaderworker.cpp
+@@ -7,6 +7,9 @@
+ #include "analyzer/analyzersilence.h"
+ #include "moc_cachingreaderworker.cpp"
+ #include "sources/soundsourceproxy.h"
++#ifdef __STEM__
++#include "stems/rx3stemjobs.h"
++#endif
+ #include "library/rekordbox/rekordboxwaveformimporter.h"
+ #include "track/track.h"
+ #include "util/compatibility/qmutex.h"
+@@ -259,7 +262,17 @@ void CachingReaderWorker::loadTrack(const TrackPointer& pTrack) {
+ #ifdef __STEM__
+     config.setStemMask(stemMask);
+ #endif
+-    m_pAudioSource = SoundSourceProxy(pTrack).openAudioSource(config);
++#ifdef __STEM__
++    // NauticMixxx: a track with prepared stems plays its stem file; cues,
++    // beat grid and waveform still come from the track itself.
++    const QString preparedStems = rx3::StemJobs::preparedStemFile(pTrack->getLocation());
++    if (!preparedStems.isEmpty()) {
++        m_pAudioSource = SoundSourceProxy(QUrl::fromLocalFile(preparedStems))
++                                 .openAudioSource(config);
++    }
++    if (!m_pAudioSource)
++#endif
++        m_pAudioSource = SoundSourceProxy(pTrack).openAudioSource(config);
+     if (!m_pAudioSource) {
+         kLogger.warning()
+                 << m_group
+diff --git a/src/stems/rx3stemjobs.cpp b/src/stems/rx3stemjobs.cpp
+index bd49e2c..a0ef3b5 100644
+--- a/src/stems/rx3stemjobs.cpp
++++ b/src/stems/rx3stemjobs.cpp
+@@ -110,6 +110,8 @@ std::vector<float> resample(const std::vector<float>& input, int fromRate, int t
+ StemJobs::StemJobs(const QString& dataDirectory, QObject* pParent)
+         : QObject(pParent),
+           m_dataDirectory(dataDirectory) {
++    setLookupDirectory(dataDirectory);
++    runningInstance() = this;
+     connect(&m_watcher, &QFutureWatcher<QString>::finished, this, [this] {
+         const QString error = m_watcher.result();
+         const bool ok = error.isEmpty();
+@@ -123,6 +125,9 @@ StemJobs::StemJobs(const QString& dataDirectory, QObject* pParent)
+ }
+ 
+ StemJobs::~StemJobs() {
++    if (runningInstance() == this) {
++        runningInstance() = nullptr;
++    }
+     m_cancel = true;
+     m_watcher.waitForFinished();
+ }
+@@ -137,6 +142,39 @@ QString StemJobs::cachePathFor(const QString& dataDirectory, const QString& audi
+     return QDir(dataDirectory).filePath(QStringLiteral("stems/") + key + QStringLiteral(".stem.mp4"));
+ }
+ 
++namespace {
++QString& lookupDirectory() {
++    static QString directory;
++    return directory;
++}
++StemJobs*& runningInstance() {
++    static StemJobs* pInstance = nullptr;
++    return pInstance;
++}
++} // namespace
++
++StemJobs* StemJobs::instance() {
++    return runningInstance();
++}
++
++void StemJobs::setLookupDirectory(const QString& dataDirectory) {
++    lookupDirectory() = dataDirectory;
++}
++
++QString StemJobs::preparedStemFile(const QString& audioPath) {
++    if (lookupDirectory().isEmpty() || audioPath.isEmpty() ||
++            audioPath.endsWith(QStringLiteral(".stem.mp4"), Qt::CaseInsensitive)) {
++        return {};
++    }
++    const QString path = cachePathFor(lookupDirectory(), audioPath);
++    return QFileInfo::exists(path) ? path : QString();
++}
++
++QString StemJobs::stemSourcePath(const QString& audioPath) {
++    const QString prepared = preparedStemFile(audioPath);
++    return prepared.isEmpty() ? audioPath : prepared;
++}
++
+ bool StemJobs::hasStems(const QString& audioPath) const {
+     return QFileInfo::exists(cachePath(audioPath));
+ }
+diff --git a/src/stems/rx3stemjobs.h b/src/stems/rx3stemjobs.h
+index dd63ad8..7b62999 100644
+--- a/src/stems/rx3stemjobs.h
++++ b/src/stems/rx3stemjobs.h
+@@ -40,6 +40,15 @@ class StemJobs : public QObject {
+     }
+     bool hasStems(const QString& audioPath) const;
+ 
++    /// Global lookup used when a deck loads a track: the prepared stem file
++    /// for this audio file, or an empty string. Set once by the browser.
++    static void setLookupDirectory(const QString& dataDirectory);
++    /// The running queue (set by its constructor), for the track list badges.
++    static StemJobs* instance();
++    static QString preparedStemFile(const QString& audioPath);
++    /// The prepared stem file if there is one, otherwise the audio file.
++    static QString stemSourcePath(const QString& audioPath);
++
+     QString modelPath() const;
+     bool modelReady() const;
+     bool modelDownloading() const {
+diff --git a/src/test/rx3stems_test.cpp b/src/test/rx3stems_test.cpp
+index e0b0f1e..f7a6705 100644
+--- a/src/test/rx3stems_test.cpp
++++ b/src/test/rx3stems_test.cpp
+@@ -71,4 +71,37 @@ TEST_F(Rx3StemsTest, WrittenStemFileIsReadByMixxxAsFourStems) {
+     EXPECT_GT(pSource->frameIndexRange().length(), 44100);
+ }
+ 
++TEST_F(Rx3StemsTest, StemFileKeepsTheTrackTimingSoCuesStayOnTheBeat) {
++    // An impulse must decode at the same frame, or rekordbox cues and the
++    // beat grid would drift from the stem audio (AAC encoder priming).
++    QTemporaryDir dir;
++    const QString path = dir.filePath("timing.stem.mp4");
++    constexpr int kFrames = 44100 * 2;
++    constexpr int kImpulse = 30000;
++    std::vector<float> mix(static_cast<std::size_t>(kFrames) * 2, 0.f);
++    mix[2 * kImpulse] = mix[2 * kImpulse + 1] = 0.9f;
++    const std::array<std::vector<float>, 4> stems{mix, mix, mix, mix};
++    QString error;
++    ASSERT_TRUE(rx3::writeStemFile(path, 44100, mix, stems, &error)) << error.toStdString();
++    auto pTrack = Track::newTemporary(mixxx::FileAccess(mixxx::FileInfo(path)));
++    SoundSourceProxy proxy(pTrack);
++    mixxx::AudioSource::OpenParams params;
++    params.setChannelCount(mixxx::audio::ChannelCount::stereo());
++    const auto pSource = proxy.openAudioSource(params);
++    ASSERT_TRUE(pSource);
++    const auto range = pSource->frameIndexRange();
++    const int channels = static_cast<int>(pSource->getSignalInfo().getChannelCount());
++    std::vector<CSAMPLE> decoded(static_cast<std::size_t>(range.length()) * channels);
++    const auto read = pSource->readSampleFrames(mixxx::WritableSampleFrames(range,
++            mixxx::SampleBuffer::WritableSlice(decoded.data(), static_cast<SINT>(decoded.size()))));
++    ASSERT_FALSE(read.frameIndexRange().empty());
++    SINT peak = 0;
++    for (SINT frame = 0; frame < read.frameIndexRange().length(); ++frame) {
++        if (std::abs(decoded[frame * channels]) > std::abs(decoded[peak * channels])) {
++            peak = frame;
++        }
++    }
++    EXPECT_NEAR(kImpulse, static_cast<double>(range.start() + peak), 64.0);
++}
++
+ } // namespace
+diff --git a/src/track/track.cpp b/src/track/track.cpp
+index 0a69b08..e80e851 100644
+--- a/src/track/track.cpp
++++ b/src/track/track.cpp
+@@ -13,6 +13,9 @@
+ #include "util/assert.h"
+ #include "util/logger.h"
+ #include "util/time.h"
++#ifdef __STEM__
++#include "stems/rx3stemjobs.h"
++#endif
+ 
+ namespace {
+ 
+@@ -1631,7 +1634,7 @@ bool Track::setStemInfosWhileLocked(QList<StemInfo> stemInfos) {
+ bool Track::importPendingStemInfosWhileLocked() {
+     const QList<StemInfo> stemInfos =
+             mixxx::StemInfoImporter::importStemInfos(
+-                    getLocation());
++                    rx3::StemJobs::stemSourcePath(getLocation()));
+ 
+     return setStemInfosWhileLocked(stemInfos);
+ }
+@@ -2109,7 +2112,8 @@ void Track::updateStreamInfoFromSource(
+     const bool importBeats = m_pBeatsImporterPending && !m_pBeatsImporterPending->isEmpty();
+     const bool importCueInfos = m_pCueInfoImporterPending && !m_pCueInfoImporterPending->isEmpty();
+ #ifdef __STEM__
+-    const bool importStemInfos = mixxx::StemInfoImporter::maybeStemFile(getLocation());
++    const bool importStemInfos = mixxx::StemInfoImporter::maybeStemFile(
++            rx3::StemJobs::stemSourcePath(getLocation()));
+ #endif
+     const bool importWaveforms =
+             m_pWaveformImporterPending && !m_pWaveformImporterPending->isEmpty();
+diff --git a/src/widget/wrx3browser.h b/src/widget/wrx3browser.h
+index f725d3d..6c3a180 100644
+--- a/src/widget/wrx3browser.h
++++ b/src/widget/wrx3browser.h
+@@ -39,6 +39,9 @@
+ #include "widget/wtracktableview.h"
+ #include <QFontMetrics>
+ #include "widget/rx3browsericons.h"
++#ifdef __STEM__
++#include "stems/rx3stemjobs.h"
++#endif
+ #include "widget/rx3browsernavigation.h"
+ #include "widget/rx3aero.h"
+ #include "widget/rx3libraryworkflow.h"
+@@ -183,6 +186,20 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+         m_search = new QLineEdit(header); m_search->setPlaceholderText("SEARCH"); m_search->hide(); detailRow->addWidget(m_search,1);
+         m_searchCount=new QLabel("0",header);m_searchCount->setObjectName("RX3SearchCount");m_searchCount->hide();detailRow->addWidget(m_searchCount);
+         m_infoButton = new QPushButton("◀  INFO", header);h->addWidget(m_infoButton);m_headerButtons.push_back(m_infoButton);
++#ifdef __STEM__
++        // Stem preparation queue: a status pill in the header while it runs.
++        m_stemStatus=new QLabel(header);m_stemStatus->setObjectName("RX3StemStatus");
++        m_stemStatus->hide();h->addWidget(m_stemStatus);
++        if(m_config) {
++            m_stems=new rx3::StemJobs(m_config->getSettingsPath(),this);
++            connect(m_stems,&rx3::StemJobs::changed,this,[this]{updateStemStatus();});
++            connect(m_stems,&rx3::StemJobs::modelChanged,this,[this]{updateStemStatus();});
++            connect(m_stems,&rx3::StemJobs::trackFinished,this,[this]{
++                updateStemStatus();
++                if(auto* table=m_library->getCurrentTrackTableView()) table->viewport()->update();
++            });
++        }
++#endif
+         layout->addWidget(header);
+         m_pages = new QStackedWidget(this); layout->addWidget(m_pages, 1);
+         auto* browse = new QWidget(m_pages); auto* b = new QHBoxLayout(browse);
+@@ -1476,6 +1493,37 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+     UserSettingsPointer m_config;
+     TrackPointer m_toolTrack;
+     quint32 m_toolPlaylist=0;
++    QStringList m_toolListLocations;
++#ifdef __STEM__
++    rx3::StemJobs* m_stems=nullptr;
++    QLabel* m_stemStatus=nullptr;
++  public:
++    QString stemStatusText() const {
++        if(!m_stems) return QStringLiteral("UNAVAILABLE");
++        if(m_stems->modelDownloading())
++            return QStringLiteral("DOWNLOADING STEM MODEL %1%").arg(qRound(m_stems->modelProgress()*100));
++        if(m_stems->queued()>0)
++            return QStringLiteral("STEMS: %1 LEFT · %2%").arg(m_stems->queued()).arg(qRound(m_stems->currentProgress()*100));
++        return m_stems->lastMessage().isEmpty() ? QStringLiteral("IDLE") : m_stems->lastMessage();
++    }
++    void updateStemStatus() {
++        if(!m_stemStatus || !m_stems) return;
++        m_stemStatus->setVisible(m_stems->modelDownloading() || m_stems->queued()>0);
++        m_stemStatus->setText(stemStatusText());
++        if(m_utility && m_utility->isVisible()) m_utility->refresh();
++    }
++    void prepareStems(const QStringList& locations) {
++        if(!m_stems) {m_tools->message("Stems need a build with the separation engine.");return;}
++        const int added=m_stems->enqueue(locations);
++        QString text=added ? QStringLiteral("%1 track(s) queued for stems.").arg(added)
++                           : QStringLiteral("Those tracks already have stems, or are queued.");
++        if(!m_stems->modelReady())
++            text+=QStringLiteral(" The separation model (%1 MB) is downloaded first, once.")
++                    .arg(rx3::StemJobs::kModelBytes/1000000);
++        m_tools->message(text);updateStemStatus();
++    }
++  private:
++#endif
+     rx3::TrackFilter m_filter;
+     struct MatchFilter {bool active=false;QString root;QList<quint32> ids;QString breadcrumb;QString location;BrowserLevel returnLevel=BrowserLevel::Categories;};
+     MatchFilter m_match;
+diff --git a/src/widget/wrx3browserutility.h b/src/widget/wrx3browserutility.h
+index 6db9ed0..1e477f4 100644
+--- a/src/widget/wrx3browserutility.h
++++ b/src/widget/wrx3browserutility.h
+@@ -16,9 +16,15 @@ inline void WRx3Browser::showUtility() {
+         if(deviceReady(device)) chooseSource();
+         else {m_selectedDevice=QPersistentModelIndex();m_currentRoot.clear();}
+     }
+-    m_toolTrack.reset();m_toolPlaylist=0;
++    m_toolTrack.reset();m_toolPlaylist=0;m_toolListLocations.clear();
+     if(m_level==BrowserLevel::Tracks) if(auto* table=m_library->getCurrentTrackTableView())
+-        if(auto* tracks=dynamic_cast<TrackModel*>(table->model())) m_toolTrack=tracks->getTrack(table->currentIndex());
++        if(auto* tracks=dynamic_cast<TrackModel*>(table->model())) {
++            m_toolTrack=tracks->getTrack(table->currentIndex());
++            for(int row=0;row<table->model()->rowCount();++row) {
++                const QString location=tracks->getTrackLocation(table->model()->index(row,0));
++                if(!location.isEmpty()) m_toolListLocations.append(location);
++            }
++        }
+     const auto data=selectedTreeIndex().data(SidebarModel::DataRole).toList();
+     if(m_level==BrowserLevel::Hierarchy && data.size()>=3) m_toolPlaylist=data[2].toUInt();
+     m_utilitySessionActive=true;
+@@ -78,6 +84,21 @@ inline void WRx3Browser::showUtility() {
+         auto ids=filter.apply(catalog()->tracks());ids.removeAll(m_toolTrack->getSourceBinding().rekordboxId());
+         toolTracks(ids,"RELATED KEY");});
+     action("BROWSER","PREVIEW SELECTED TRACK",[this]{showPreviewTools();});
++#ifdef __STEM__
++    action("STEMS","PREPARE STEMS: SELECTED TRACK",[this]{
++        if(!m_toolTrack) {m_tools->message("Select a track in the list first.");return;}
++        prepareStems({m_toolTrack->getLocation()});});
++    action("STEMS","PREPARE STEMS: WHOLE LIST",[this]{
++        if(m_toolListLocations.isEmpty()) {m_tools->message("Open a playlist or track list first.");return;}
++        prepareStems(m_toolListLocations);});
++    settings.push_back({"STEMS","STEM QUEUE",{},[this]{return stemStatusText();},{},{},
++            "Tracks are separated one at a time in the background, into vocals, "
++            "instruments, bass and drums. Loading a prepared track plays its stems; "
++            "MODE on the XDJ-R1 switches the pads to STEMS."});
++    action("STEMS","CANCEL STEM QUEUE",[this]{
++        if(m_stems) m_stems->cancelAll();
++        m_tools->message("Stem queue cancelled.");updateStemStatus();});
++#endif
+     action("RECORDING","USB RECORDING",[this]{showRecordingTools();});
+     shared("DISPLAY","WAVEFORM CURRENT POSITION","waveform_current_position",{"LEFT","CENTER"},{0,1});
+     shared("DISPLAY","WAVEFORM DIVISIONS","waveform_divisions",{"TIME SCALE","PHRASE"},{0,1});
+diff --git a/src/widget/wtracktableview.cpp b/src/widget/wtracktableview.cpp
+index 344430c..40527fb 100644
+--- a/src/widget/wtracktableview.cpp
++++ b/src/widget/wtracktableview.cpp
+@@ -4,6 +4,9 @@
+ #include "widget/rx3browsericons.h"
+ #include "widget/rx3browsernavigation.h"
+ #include "widget/rx3aero.h"
++#ifdef __STEM__
++#include "stems/rx3stemjobs.h"
++#endif
+ #include "widget/rx3browserplayback.h"
+ 
+ #include <QDrag>
+@@ -238,6 +241,41 @@ class Rx3TrackDelegate : public QStyledItemDelegate {
+                         QRectF(r.x(), r.center().y()-16*unit, 32*unit, 32*unit),
+                         textColor, playing, lossless);
+                 r.adjust(qRound(38*unit),0,0,0);
++#ifdef __STEM__
++                // Stems: four coloured dots when prepared, a percentage while
++                // the queue works on this track.
++                const QString location = trackModel ? trackModel->getTrackLocation(index) : QString();
++                auto* pStems = rx3::StemJobs::instance();
++                const bool working = pStems && !location.isEmpty() && pStems->currentTrack() == location;
++                const bool ready = !working && !rx3::StemJobs::preparedStemFile(location).isEmpty();
++                if (ready || working) {
++                    const qreal badge = 30 * unit;
++                    const QRectF area(r.right() - badge, r.center().y() - badge / 2, badge, badge);
++                    p->save();
++                    p->setRenderHint(QPainter::Antialiasing);
++                    if (ready) {
++                        static const QColor kStemColors[4] = {QColor("#6FD6FF"),
++                                QColor("#4A96FF"), QColor("#C3A8FF"), QColor("#FF8AC8")};
++                        const qreal dot = badge * 0.36;
++                        for (int i = 0; i < 4; ++i) {
++                            const QPointF center(area.left() + badge * (i % 2 ? 0.72 : 0.28),
++                                    area.top() + badge * (i < 2 ? 0.28 : 0.72));
++                            p->setPen(Qt::NoPen);
++                            p->setBrush(kStemColors[i]);
++                            p->drawEllipse(center, dot / 2, dot / 2);
++                        }
++                    } else {
++                        QFont badgeFont = p->font();
++                        badgeFont.setPixelSize(qMax(9, qRound(badge * 0.42)));
++                        p->setFont(badgeFont);
++                        p->setPen(QColor("#8FE9FF"));
++                        p->drawText(area.adjusted(-badge, 0, 0, 0), Qt::AlignRight | Qt::AlignVCenter,
++                                QString::number(qRound(pStems->currentProgress() * 100)) + "%");
++                    }
++                    p->restore();
++                    r.adjust(0, 0, -qRound(badge + 6 * unit), 0);
++                }
++#endif
+             }
+             if (field == "artist") {
+                 const qreal unit = option.rect.height()/48.0;
