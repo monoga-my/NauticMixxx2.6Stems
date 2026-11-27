@@ -17,8 +17,10 @@
 //   * PLAY / CUE behave like a CDJ. TIME in BROWSE = MATCH filter.
 //   * AUTO BEAT LOOP: press = loop (last size, 4 beats at first), turn =
 //     halve/double.
-//   * HOT CUE section: A, B, C and CALL are hot cues 1-4. MODE switches to the
-//     KEY layer: A = key up, B = key down, C = match key, CALL = reset key.
+//   * HOT CUE section: A, B, C and CALL are hot cues 1-4. MODE cycles to the
+//     KEY layer (A = key up, B = key down, C = match key, CALL = reset key),
+//     then the STEMS layer (CALL = vocals, A = instruments, B = bass,
+//     C = drums: mute/unmute; SHIFT = solo), then back to hot cues.
 //   * VINYL: on = touch the platter top to scratch, the side bends pitch.
 //     Off = CDJ mode, the whole platter bends pitch.
 //   * SYNC / MASTER with lights, channel level meters on the unit.
@@ -113,6 +115,11 @@ PioneerXDJR1.init = function(_id, _debugging) {
         PioneerXDJR1.connect(group, "loop_enabled", PioneerXDJR1.paintLoop);
         PioneerXDJR1.connect(group, "beatloop_size", PioneerXDJR1.paintLoopSize);
         PioneerXDJR1.connect(group, "pitch_adjust", PioneerXDJR1.paintPads);
+        PioneerXDJR1.connect(group, "stem_count", PioneerXDJR1.paintPads);
+        for (var stem = 1; stem <= 4; stem++) {
+            PioneerXDJR1.connect(PioneerXDJR1.stemGroup(group, stem), "mute",
+                PioneerXDJR1.paintPads.bind(null, 0, group));
+        }
         for (var cue = 1; cue <= 4; cue++) {
             PioneerXDJR1.connect(group, "hotcue_" + cue + "_status", PioneerXDJR1.paintPads);
         }
@@ -410,8 +417,46 @@ PioneerXDJR1.modeButton = function(channel, control, value, status, group) {
     } else if (now - PioneerXDJR1.modeLastOn[deck] < PioneerXDJR1.modeReleaseMs) {
         return;
     }
-    PioneerXDJR1.padLayer[deck] = PioneerXDJR1.padLayer[deck] === "hotcue" ? "key" : "hotcue";
+    // HOT CUE -> KEY -> STEMS -> HOT CUE.
+    var next = {hotcue: "key", key: "stems", stems: "hotcue"};
+    PioneerXDJR1.padLayer[deck] = next[PioneerXDJR1.padLayer[deck]] || "hotcue";
     PioneerXDJR1.paintPads(0, group);
+};
+
+// STEMS layer (Mixxx 2.6 stem files, NI order 1 drums, 2 bass, 3 other,
+// 4 vocals): CALL = vocals, A = instruments, B = bass, C = drums.
+PioneerXDJR1.padStems = {4: 4, 1: 3, 2: 2, 3: 1};
+
+PioneerXDJR1.stemGroup = function(group, stem) {
+    return group.slice(0, -1) + "_Stem" + stem + "]";
+};
+
+PioneerXDJR1.stemAvailable = function(group, stem) {
+    return stem <= engine.getValue(group, "stem_count");
+};
+
+// Button: mute / unmute that stem. SHIFT + button: solo it; again: all back.
+PioneerXDJR1.stemPad = function(group, pad, shifted) {
+    var stem = PioneerXDJR1.padStems[pad];
+    if (!stem || !PioneerXDJR1.stemAvailable(group, stem)) {
+        return;
+    }
+    var count = engine.getValue(group, "stem_count");
+    if (!shifted) {
+        var stemGroup = PioneerXDJR1.stemGroup(group, stem);
+        engine.setValue(stemGroup, "mute", engine.getValue(stemGroup, "mute") > 0 ? 0 : 1);
+        return;
+    }
+    var soloed = engine.getValue(PioneerXDJR1.stemGroup(group, stem), "mute") === 0;
+    for (var other = 1; other <= count; other++) {
+        if (other !== stem && engine.getValue(PioneerXDJR1.stemGroup(group, other), "mute") === 0) {
+            soloed = false;
+        }
+    }
+    for (var each = 1; each <= count; each++) {
+        engine.setValue(PioneerXDJR1.stemGroup(group, each), "mute",
+            soloed || each === stem ? 0 : 1);
+    }
 };
 
 PioneerXDJR1.pad = function(channel, control, value, status, group) {
@@ -422,6 +467,12 @@ PioneerXDJR1.pad = function(channel, control, value, status, group) {
         return;
     }
     var pressed = PioneerXDJR1.isPress(value, status);
+    if (PioneerXDJR1.padLayer[deck] === "stems") {
+        if (pressed) {
+            PioneerXDJR1.stemPad(group, pad, shifted);
+        }
+        return;
+    }
     if (PioneerXDJR1.padLayer[deck] === "key") {
         if (pressed) {
             var keyActions = {1: "pitch_up", 2: "pitch_down", 3: "sync_key", 4: "reset_key"};
@@ -449,6 +500,13 @@ PioneerXDJR1.paintPads = function(_value, group) {
     if (PioneerXDJR1.padLayer[deck] === "key") {
         var shift = engine.getValue(group, "pitch_adjust");
         lit = {1: shift > 0, 2: shift < 0, 3: true, 4: shift !== 0};
+    } else if (PioneerXDJR1.padLayer[deck] === "stems") {
+        // Lit while the stem is audible.
+        for (var pad = 1; pad <= 4; pad++) {
+            var stem = PioneerXDJR1.padStems[pad];
+            lit[pad] = PioneerXDJR1.stemAvailable(group, stem) &&
+                engine.getValue(PioneerXDJR1.stemGroup(group, stem), "mute") === 0;
+        }
     } else {
         for (var cue = 1; cue <= 4; cue++) {
             lit[cue] = engine.getValue(group, "hotcue_" + cue + "_status") > 0;
@@ -457,8 +515,14 @@ PioneerXDJR1.paintPads = function(_value, group) {
     for (var note in PioneerXDJR1.padNotes) {
         midi.sendShortMsg(status, Number(note), lit[PioneerXDJR1.padNotes[note]] ? 0x7F : 0x00);
     }
-    // MODE lamp: lit = HOT CUE, dark = KEY layer (manual, p. 29).
-    midi.sendShortMsg(status, 0x3B, PioneerXDJR1.padLayer[deck] === "hotcue" ? 0x7F : 0x00);
+    PioneerXDJR1.paintModeLamp(deck);
+};
+
+// MODE lamp: lit = HOT CUE, dark = KEY layer, blinking = STEMS layer.
+PioneerXDJR1.paintModeLamp = function(deck) {
+    var layer = PioneerXDJR1.padLayer[deck];
+    var lit = layer === "hotcue" || (layer === "stems" && PioneerXDJR1.blinkOn);
+    midi.sendShortMsg(PioneerXDJR1.deckStatus(deck), 0x3B, lit ? 0x7F : 0x00);
 };
 
 // ---------------------------------------------------------------------------
@@ -571,6 +635,9 @@ PioneerXDJR1.blinkBeatFx = function() {
     for (var deck = 1; deck <= 2; deck++) {
         if (PioneerXDJR1.fxEdit[deck] >= 0) {
             PioneerXDJR1.paintBeatFx(deck);
+        }
+        if (PioneerXDJR1.padLayer[deck] === "stems") {
+            PioneerXDJR1.paintModeLamp(deck);
         }
     }
 };

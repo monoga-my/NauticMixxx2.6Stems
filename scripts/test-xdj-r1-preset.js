@@ -253,7 +253,54 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
     }
     assert.equal(values.has("[Channel2],pitch_up"), false, "other deck untouched");
     mapping.modeButton(0, 0x3B, 0x7F, 0x90, "[Channel1]");
+    assert.equal(mapping.padLayer[1], "stems", "KEY -> STEMS");
+    mapping.modeButton(0, 0x3B, 0x7F, 0x90, "[Channel1]");
+    assert.equal(mapping.padLayer[1], "hotcue", "STEMS -> HOT CUE");
     assert.deepEqual(midiCalls.at(-1), [0x90, 0x3B, 0x7F]);
+}
+
+// STEMS layer: CALL vocals, A instruments, B bass, C drums (NI stem order
+// 1 drums, 2 bass, 3 other, 4 vocals). Press mutes, SHIFT solos.
+{
+    const {mapping, values, midiCalls} = load();
+    mapping.init();
+    mapping.padLayer[1] = "stems";
+    values.set("[Channel1],stem_count", 4);
+    mapping.pad(0, 0x19, 0x7F, 0x90, "[Channel1]"); // CALL
+    assert.equal(values.get("[Channel1_Stem4],mute"), 1, "CALL mutes vocals");
+    mapping.pad(0, 0x19, 0x7F, 0x90, "[Channel1]");
+    assert.equal(values.get("[Channel1_Stem4],mute"), 0, "and unmutes them");
+    mapping.pad(0, 0x2E, 0x7F, 0x90, "[Channel1]"); // A
+    assert.equal(values.get("[Channel1_Stem3],mute"), 1, "A = instruments");
+    mapping.pad(0, 0x2F, 0x7F, 0x90, "[Channel1]"); // B
+    assert.equal(values.get("[Channel1_Stem2],mute"), 1, "B = bass");
+    mapping.pad(0, 0x30, 0x7F, 0x90, "[Channel1]"); // C
+    assert.equal(values.get("[Channel1_Stem1],mute"), 1, "C = drums");
+    assert.equal(values.has("[Channel1],hotcue_1_activate"), false, "no hot cues in STEMS");
+    // SHIFT + C solos drums; again brings every stem back.
+    mapping.pad(0, 0x61, 0x7F, 0x90, "[Channel1]");
+    assert.deepEqual([1, 2, 3, 4].map((s) => values.get(`[Channel1_Stem${s}],mute`)), [0, 1, 1, 1]);
+    mapping.pad(0, 0x61, 0x7F, 0x90, "[Channel1]");
+    assert.deepEqual([1, 2, 3, 4].map((s) => values.get(`[Channel1_Stem${s}],mute`)), [0, 0, 0, 0]);
+    // Lights show the audible stems; drums muted -> C dark.
+    mapping.pad(0, 0x30, 0x7F, 0x90, "[Channel1]");
+    mapping.paintPads(0, "[Channel1]");
+    const lamp = (note) => midiCalls.filter((m) => m[0] === 0x90 && m[1] === note).pop()[2];
+    assert.equal(lamp(0x30), 0x00, "drums muted: C dark");
+    assert.equal(lamp(0x19), 0x7F, "vocals audible: CALL lit");
+    // A track without stems: buttons do nothing and stay dark.
+    values.set("[Channel1],stem_count", 0);
+    values.set("[Channel1_Stem4],mute", 0);
+    mapping.pad(0, 0x19, 0x7F, 0x90, "[Channel1]");
+    assert.equal(values.get("[Channel1_Stem4],mute"), 0);
+    mapping.paintPads(0, "[Channel1]");
+    assert.equal(lamp(0x19), 0x00);
+    // MODE blinks in STEMS.
+    mapping.blinkOn = true; mapping.blinkBeatFx();
+    const first = midiCalls.filter((m) => m[1] === 0x3B && m[0] === 0x90).pop()[2];
+    mapping.blinkBeatFx();
+    const second = midiCalls.filter((m) => m[1] === 0x3B && m[0] === 0x90).pop()[2];
+    assert.notEqual(first, second, "MODE lamp blinks");
 }
 
 // MODE: the unit sends its HOT CUE / SAMPLER state, 0x7F then 0x00 on the
@@ -269,13 +316,14 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
         assert.equal(mapping.padLayer[1], "key");
         now += 1500; // the next press, sent as 0x00
         mapping.modeButton(0, 0x3B, 0x00, 0x90, "[Channel1]");
-        assert.equal(mapping.padLayer[1], "hotcue", "second press returns to hot cues");
-        assert.deepEqual(midiCalls.at(-1), [0x90, 0x3B, 0x7F]);
+        assert.equal(mapping.padLayer[1], "stems", "second press moves on to STEMS");
         now += 1500;
         mapping.modeButton(0, 0x3B, 0x7F, 0x90, "[Channel1]");
+        assert.equal(mapping.padLayer[1], "hotcue", "third press returns to hot cues");
+        assert.deepEqual(midiCalls.at(-1), [0x90, 0x3B, 0x7F]);
         now += 120; // a plain release right after the press
         mapping.modeButton(0, 0x3B, 0x00, 0x90, "[Channel1]");
-        assert.equal(mapping.padLayer[1], "key", "a quick release is ignored");
+        assert.equal(mapping.padLayer[1], "hotcue", "a quick release is ignored");
     } finally {
         Date.now = realNow;
     }
