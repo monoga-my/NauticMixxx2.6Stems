@@ -63,7 +63,7 @@ jobs:
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/configure-profile.ps1 -Profile $profile -Template profile/XDJ_RX3_Mixxx.profile.cfg
           if ($LASTEXITCODE -ne 0) { throw 'Windows profile configuration failed' }
           $cfg = Get-Content (Join-Path $profile 'mixxx.cfg') -Raw
-          foreach ($setting in @('ResizableSkin XDJ_RX3_Mixxx', 'WaveformType 25', 'UsbOnlyMode 1', 'Locale en_US', 'DJControl_Inpulse_500 1')) {
+          foreach ($setting in @('ResizableSkin XDJ_RX3_Mixxx', 'WaveformType 16', 'UsbOnlyMode 1', 'Locale en_US', 'DJControl_Inpulse_500 1')) {
             if (-not $cfg.Contains($setting)) { throw "Missing preset: $setting" }
           }
           if (-not (Test-Path (Join-Path $profile 'effects.xml'))) { throw 'Sound Color FX configuration missing' }
@@ -74,21 +74,21 @@ jobs:
         shell: powershell
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = Join-Path (Resolve-Path build) "NauticMixxx-$version-Windows-x64-Setup.exe"
+          $setup = Join-Path (Resolve-Path build) "NauticMixxx2.6Stems-$version-Windows-x64-Setup.exe"
           if (-not (Test-Path $setup)) { throw "Missing setup: $setup" }
           $setupInfo = (Get-Item $setup).VersionInfo
-          if ($setupInfo.ProductName -ne 'NauticMixxx') { throw 'Setup EXE product name is wrong' }
+          if ($setupInfo.ProductName -ne 'NauticMixxx 2.6 Stems') { throw 'Setup EXE product name is wrong' }
           $install = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait
           if ($install.ExitCode -ne 0) { throw "Silent install failed: $($install.ExitCode)" }
-          $installedExe = Join-Path $env:LOCALAPPDATA 'Programs\NauticMixxx\NauticMixxx.exe'
-          $profile = Join-Path $env:LOCALAPPDATA 'NauticMixxx'
+          $installedExe = Join-Path $env:LOCALAPPDATA 'Programs\NauticMixxx2.6Stems\NauticMixxx.exe'
+          $profile = Join-Path $env:LOCALAPPDATA 'NauticMixxx2.6Stems'
           if (-not (Test-Path $installedExe)) { throw 'NauticMixxx.exe was not installed' }
           $helper = Join-Path (Split-Path $installedExe) 'NauticUpdateHelper.exe'
           if (-not (Test-Path $helper) -or (Get-Item $helper).VersionInfo.ProductName -ne 'NauticMixxx') { throw 'Updater helper is missing or incorrectly branded' }
           if ((Get-Item $installedExe).VersionInfo.ProductName -ne 'NauticMixxx') { throw 'Installed app identity is wrong' }
           if (Test-Path (Join-Path (Split-Path $installedExe) 'mixxx.exe')) { throw 'Old Mixxx executable remains' }
           $cfg = Get-Content (Join-Path $profile 'mixxx.cfg') -Raw
-          foreach ($setting in @('ResizableSkin XDJ_RX3_Mixxx', 'WaveformType 25', 'UsbOnlyMode 1', 'Locale en_US', 'BPMDetectionEnabled 0', 'ReplayGainEnabled 0', 'DJControl_Inpulse_500 1')) {
+          foreach ($setting in @('ResizableSkin XDJ_RX3_Mixxx', 'WaveformType 16', 'UsbOnlyMode 1', 'Locale en_US', 'BPMDetectionEnabled 0', 'ReplayGainEnabled 0', 'DJControl_Inpulse_500 1')) {
             if (-not $cfg.Contains($setting)) { throw "Missing preset: $setting" }
           }
           foreach ($path in @('skins\XDJ_RX3_Mixxx\skin.xml', 'controllers\Hercules_DJControl_Inpulse_500_RX3.midi.xml', 'effects\chains\RX3 REVERB.xml', 'effects.xml', 'controllers\DDJ-400-Nautic-RX3.midi.xml', 'controllers\DDJ-SX-Nautic-RX3.midi.xml', 'controllers\DDJ-SX2-Nautic-RX3.midi.xml', 'controllers\DDJ-SX3-Nautic-RX3.midi.xml', 'controllers\DDJ-WeGO3-Nautic-RX3.midi.xml', 'controllers\DJ-505-Nautic-RX3.midi.xml')) {
@@ -106,7 +106,7 @@ jobs:
           if ($upgrade.ExitCode -ne 0) { throw "Integrated upgrade failed: $($upgrade.ExitCode)" }
           if ((Get-FileHash (Join-Path $profile 'mixxx.cfg') -Algorithm SHA256).Hash -ne $cfgHash) { throw 'Upgrade rewrote user settings' }
           if ((Get-FileHash (Join-Path $profile 'effects.xml') -Algorithm SHA256).Hash -ne $effectsHash) { throw 'Upgrade rewrote user effects' }
-          $uninstall = Start-Process -FilePath (Join-Path (Split-Path $installedExe) 'Uninstall-NauticMixxx.exe') -ArgumentList '/S' -PassThru -Wait
+          $uninstall = Start-Process -FilePath (Join-Path (Split-Path $installedExe) 'Uninstall-NauticMixxx2.6Stems.exe') -ArgumentList '/S' -PassThru -Wait
           if ($uninstall.ExitCode -ne 0) { throw "Silent uninstall failed: $($uninstall.ExitCode)" }
           if (Test-Path $installedExe) { throw 'Uninstall left executable behind' }
           if (-not (Test-Path (Join-Path $profile 'mixxx.cfg'))) { throw 'Uninstall removed user profile' }
@@ -133,6 +133,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = "build/NauticMixxx-$version-Windows-x64-Setup.exe"
+          $setup = "build/NauticMixxx2.6Stems-$version-Windows-x64-Setup.exe"
           gh release upload "v$version" $setup --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }

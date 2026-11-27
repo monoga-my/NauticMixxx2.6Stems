@@ -1,17 +1,17 @@
-# Installs the Pioneer XDJ-R1 preset into an existing NauticMixxx 2.0 install
+# Installs the Pioneer XDJ-R1 preset into an existing NauticMixxx 2.6 Stems install
 # on Windows, without rebuilding the app.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-xdj-r1-windows.ps1
 #
 # Close NauticMixxx first. The script copies the mapping, its shared RX3
 # browser scripts and the RX3 PITCH / RX3 CRUSH Sound Color FX chains into
-# %LOCALAPPDATA%\NauticMixxx, then puts the presets the mapping loads by
+# %LOCALAPPDATA%\NauticMixxx2.6Stems, then puts the presets the mapping loads by
 # position at the top of Mixxx's lists: REVERB, PING PONG, NOISE, FILTER,
 # PITCH, CRUSH (Quick Effects) and XDJ-R1 BEAT FX (effect chains).
 # Your other presets are kept.
 [CmdletBinding()]
 param(
-    [string]$ProfileDir = (Join-Path $env:LOCALAPPDATA 'NauticMixxx')
+    [string]$ProfileDir = (Join-Path $env:LOCALAPPDATA 'NauticMixxx2.6Stems')
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
