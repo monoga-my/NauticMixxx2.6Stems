@@ -363,13 +363,14 @@ index 0000000..bd49e2c
 +} // namespace rx3
 diff --git a/src/stems/rx3stemjobs.h b/src/stems/rx3stemjobs.h
 new file mode 100644
-index 0000000..dd63ad8
+index 0000000..fe16cff
 --- /dev/null
 +++ b/src/stems/rx3stemjobs.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,108 @@
 +#pragma once
 +
 +#include <QFutureWatcher>
++#include <QNetworkReply>
 +#include <QMutex>
 +#include <QObject>
 +#include <QPointer>
@@ -408,6 +409,15 @@ index 0000000..dd63ad8
 +        return cachePathFor(m_dataDirectory, audioPath);
 +    }
 +    bool hasStems(const QString& audioPath) const;
++
++    /// Global lookup used when a deck loads a track: the prepared stem file
++    /// for this audio file, or an empty string. Set once by the browser.
++    static void setLookupDirectory(const QString& dataDirectory);
++    /// The running queue (set by its constructor), for the track list badges.
++    static StemJobs* instance();
++    static QString preparedStemFile(const QString& audioPath);
++    /// The prepared stem file if there is one, otherwise the audio file.
++    static QString stemSourcePath(const QString& audioPath);
 +
 +    QString modelPath() const;
 +    bool modelReady() const;

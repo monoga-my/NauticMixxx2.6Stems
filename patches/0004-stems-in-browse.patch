@@ -94,26 +94,6 @@ index bd49e2c..a0ef3b5 100644
  bool StemJobs::hasStems(const QString& audioPath) const {
      return QFileInfo::exists(cachePath(audioPath));
  }
-diff --git a/src/stems/rx3stemjobs.h b/src/stems/rx3stemjobs.h
-index dd63ad8..7b62999 100644
---- a/src/stems/rx3stemjobs.h
-+++ b/src/stems/rx3stemjobs.h
-@@ -40,6 +40,15 @@ class StemJobs : public QObject {
-     }
-     bool hasStems(const QString& audioPath) const;
- 
-+    /// Global lookup used when a deck loads a track: the prepared stem file
-+    /// for this audio file, or an empty string. Set once by the browser.
-+    static void setLookupDirectory(const QString& dataDirectory);
-+    /// The running queue (set by its constructor), for the track list badges.
-+    static StemJobs* instance();
-+    static QString preparedStemFile(const QString& audioPath);
-+    /// The prepared stem file if there is one, otherwise the audio file.
-+    static QString stemSourcePath(const QString& audioPath);
-+
-     QString modelPath() const;
-     bool modelReady() const;
-     bool modelDownloading() const {
 diff --git a/src/test/rx3stems_test.cpp b/src/test/rx3stems_test.cpp
 index e0b0f1e..f7a6705 100644
 --- a/src/test/rx3stems_test.cpp

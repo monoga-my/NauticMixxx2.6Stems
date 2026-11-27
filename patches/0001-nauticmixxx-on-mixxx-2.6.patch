@@ -19199,7 +19199,7 @@ index 3e9d2b2..8f68bc7 100644
 +    EXPECT_EQ(-1,ControlObject::get(ConfigKey(m_sGroup2,"rx3_auto_cue")));
 +}
 diff --git a/src/test/enginebuffertest.cpp b/src/test/enginebuffertest.cpp
-index 5f088f2..88af757 100644
+index 5f088f2..567dd37 100644
 --- a/src/test/enginebuffertest.cpp
 +++ b/src/test/enginebuffertest.cpp
 @@ -4,6 +4,8 @@
@@ -19211,7 +19211,7 @@ index 5f088f2..88af757 100644
  #include <QTest>
  #include <QtDebug>
  
-@@ -619,3 +621,429 @@ TEST_F(EngineBufferTest, RatePermTest) {
+@@ -619,3 +621,428 @@ TEST_F(EngineBufferTest, RatePermTest) {
      ControlObject::set(ConfigKey(m_sGroup1, "rate_perm_up_small"), 0);
      EXPECT_EQ(1.06, m_pChannel1->getEngineBuffer()->m_speed_old);
  }
@@ -19498,7 +19498,7 @@ index 5f088f2..88af757 100644
 +    TrackPointer loadUsb(int index,const std::shared_ptr<mixxx::rekordbox::SessionState>& usb,bool play=true) {
 +        auto track=Track::newTemporary(mixxx::FileAccess(),mixxx::TrackUsePolicy::rekordboxUsbPolicy(),
 +                mixxx::SourceBinding::rekordboxUsb(index,usb));
-+        track->setAudioProperties(mixxx::kEngineChannelCount,mixxx::audio::SampleRate(44100),mixxx::audio::Bitrate(),mixxx::Duration::fromSeconds(60));
++        track->setAudioProperties(mixxx::audio::ChannelCount::stereo(),mixxx::audio::SampleRate(44100),mixxx::audio::Bitrate(),mixxx::Duration::fromSeconds(60));
 +        track->trySetBpm(122.0);deck(index)->loadFakeTrack(track,play);
 +        ControlObject::set(ConfigKey(QString("[Channel%1]").arg(index),"quantize"),0);
 +        return track;
@@ -19506,9 +19506,8 @@ index 5f088f2..88af757 100644
 +    double get(int index,const QString& key) {return ControlObject::get(ConfigKey(QString("[Channel%1]").arg(index),key));}
 +    void process(int count=1) {for(int i=0;i<count;++i) ProcessBuffer();}
 +    double energy(int index) {
-+        const auto* audio=m_pEngineMixer->getChannelBuffer(QString("[Channel%1]").arg(index));
-+        if(!audio) return 0;
-+        double result=0;for(int i=0;i<kProcessBufferSize;++i) result+=std::abs(audio[i]);return result;
++        const auto audio=m_pEngineMixer->getChannelBuffer(QString("[Channel%1]").arg(index));
++        double result=0;for(std::size_t i=0;i<std::min<std::size_t>(kProcessBufferSize,audio.size());++i) result+=std::abs(audio[i]);return result;
 +    }
 +    std::shared_ptr<mixxx::rekordbox::SessionState> m_usb;
 +};
@@ -19561,7 +19560,7 @@ index 5f088f2..88af757 100644
 +    auto session=std::make_shared<mixxx::rekordbox::SessionState>();
 +    const auto track=Track::newTemporary(mixxx::FileAccess(mixxx::FileInfo(getTestDir().filePath("sine-30.wav"))),
 +            mixxx::TrackUsePolicy::rekordboxUsbPolicy(),mixxx::SourceBinding::rekordboxUsb(1,session));
-+    ASSERT_TRUE(track);track->trySetBpm(122);loadTrack(m_pMixerDeck1,track);
++    ASSERT_TRUE(track);track->trySetBpm(122);loadTrack(m_pMixerDeck1.get(),track);
 +    auto* engine=m_pChannel1->getEngineBuffer();
 +    ControlObject::set(ConfigKey(m_sGroup1,"quantize"),0);ControlObject::set(ConfigKey(m_sGroup1,"repeat"),0);
 +    engine->queueNewPlaypos(engine->getTrackEndPosition()-11025,EngineBuffer::SEEK_EXACT);
@@ -19575,12 +19574,12 @@ index 5f088f2..88af757 100644
 +    auto session=std::make_shared<mixxx::rekordbox::SessionState>();
 +    const auto track=Track::newTemporary(mixxx::FileAccess(mixxx::FileInfo(getTestDir().filePath("sine-30.wav"))),
 +            mixxx::TrackUsePolicy::rekordboxUsbPolicy(),mixxx::SourceBinding::rekordboxUsb(1,session));
-+    ASSERT_TRUE(track);track->trySetBpm(122);loadTrack(m_pMixerDeck1,track);
++    ASSERT_TRUE(track);track->trySetBpm(122);loadTrack(m_pMixerDeck1.get(),track);
 +    ControlObject::set(ConfigKey(m_sGroup1,"quantize"),0);
 +    ControlObject::set(ConfigKey(m_sGroup1,"play"),1);
 +    auto energy=[this] {
-+        const auto* audio=m_pEngineMixer->getChannelBuffer(m_sGroup1);
-+        double sum=0;for(int i=0;i<kProcessBufferSize;++i) sum+=std::abs(audio[i]);return sum;
++        const auto audio=m_pEngineMixer->getChannelBuffer(m_sGroup1);
++        double sum=0;for(std::size_t i=0;i<std::min<std::size_t>(kProcessBufferSize,audio.size());++i) sum+=std::abs(audio[i]);return sum;
 +    };
 +    for(int i=0;i<250;++i) {ProcessBuffer();QTest::qSleep(1);}
 +    ASSERT_GT(energy(),0.1);
@@ -19597,7 +19596,7 @@ index 5f088f2..88af757 100644
 +class Rx3MicrophoneSignalPathTest : public BaseSignalPathTest {};
 +TEST_F(Rx3MicrophoneSignalPathTest, NativeControlsProcessCapturedMicrophoneAndClearOnDisconnect) {
 +    const QString group="[Microphone1]";
-+    EngineMicrophone mic(m_pEngineMixer->registerChannelGroup(group),m_pEffectsManager);
++    EngineMicrophone mic(m_pEngineMixer->registerChannelGroup(group),m_pEffectsManager.get());
 +    ControlObject::set(ConfigKey("[App]","samplerate"),48000);
 +    const AudioInput input(AudioPathType::Microphone,0,mixxx::audio::ChannelCount(2),0);
 +    mic.onInputConfigured(input);
@@ -20262,7 +20261,7 @@ index 0000000..0b50728
 +    EXPECT_FALSE(nautic::verifyUpdateFile(path, *payload, fixture.publicKey));
 +}
 diff --git a/src/test/playermanagertest.cpp b/src/test/playermanagertest.cpp
-index 06ef775..5fa23ed 100644
+index 06ef775..f90d321 100644
 --- a/src/test/playermanagertest.cpp
 +++ b/src/test/playermanagertest.cpp
 @@ -2,6 +2,7 @@
@@ -20281,7 +20280,7 @@ index 06ef775..5fa23ed 100644
  #include "util/cmdlineargs.h"
  #ifdef __RUBBERBAND__
  #include "engine/bufferscalers/rubberbandworkerpool.h"
-@@ -236,6 +238,85 @@ TEST_F(PlayerManagerTest, UnEjectInvalidTrackIdTest) {
+@@ -236,6 +238,87 @@ TEST_F(PlayerManagerTest, UnEjectInvalidTrackIdTest) {
      ASSERT_EQ(nullptr, deck1->getLoadedTrack());
  }
  
@@ -20325,6 +20324,7 @@ index 06ef775..5fa23ed 100644
 +    m_pPlayerManager->slotLoadTrackToPlayer(
 +            track,
 +            PlayerManager::groupForDeck(0),
++            mixxx::StemChannelSelection(),
 +            false);
 +    EXPECT_EQ(deck->getLoadedTrack(), nullptr);
 +}
@@ -20343,6 +20343,7 @@ index 06ef775..5fa23ed 100644
 +    m_pPlayerManager->slotLoadTrackToPlayer(
 +            track,
 +            PlayerManager::groupForDeck(0),
++            mixxx::StemChannelSelection(),
 +            false);
 +    ASSERT_EQ(deck->getLoadedTrack(), track);
 +
@@ -24683,7 +24684,7 @@ index 0000000..cf73d7c
 +} // namespace mixxx::rekordbox
 diff --git a/src/test/rx3beatfx_test.cpp b/src/test/rx3beatfx_test.cpp
 new file mode 100644
-index 0000000..64b24f9
+index 0000000..d5fcd7f
 --- /dev/null
 +++ b/src/test/rx3beatfx_test.cpp
 @@ -0,0 +1,767 @@
@@ -25059,7 +25060,7 @@ index 0000000..64b24f9
 +    ControlObject bpm(ConfigKey("[RX3Display]", "master_bpm"), false, false, false, 120);
 +    WRx3BeatFx panel(config(), effects.get(), &parent);
 +    parent.resize(1280, 100); panel.resize(1240, 60); parent.show(); panel.show();
-+    auto* pad = panel.findChild<WRx3XPad*>("RX3XPadSlider");
++    auto* pad = static_cast<WRx3XPad*>(panel.findChild<QSlider*>("RX3XPadSlider"));
 +    ASSERT_TRUE(pad);
 +    const auto renderDirectory = qEnvironmentVariable("RX3_XPAD_RENDER_DIR");
 +    auto capture = [pad, renderDirectory](const QString& name) {
@@ -25114,7 +25115,7 @@ index 0000000..64b24f9
 +    auto* beat = new WLabel(&parent); beat->setObjectName("RX3BeatFxBeat");
 +    WRx3BeatFx panel(config(), effects.get(), &parent);
 +    parent.resize(1280, 100); panel.resize(1240, 60); parent.show(); panel.show();
-+    auto* pad = panel.findChild<WRx3XPad*>("RX3XPadSlider");
++    auto* pad = static_cast<WRx3XPad*>(panel.findChild<QSlider*>("RX3XPadSlider"));
 +    load("org.mixxx.effects.pitchshift");
 +    QCoreApplication::processEvents();
 +    EXPECT_EQ(WRx3XPad::Layout::Pitch, pad->presentation());
@@ -25249,7 +25250,7 @@ index 0000000..64b24f9
 +    choose(panel, 1, "org.mixxx.effects.reverb");
 +    bank(panel, 0)->click();
 +    const auto echoId = panel.bankId(0);
-+    auto* pad = panel.findChild<WRx3XPad*>("RX3XPadSlider");
++    auto* pad = static_cast<WRx3XPad*>(panel.findChild<QSlider*>("RX3XPadSlider"));
 +    ASSERT_TRUE(pad);
 +    const QPoint halfBeat(pad->width() * 7 / 16, 20);
 +    QTest::mousePress(pad, Qt::LeftButton, Qt::NoModifier, halfBeat);
@@ -25340,7 +25341,7 @@ index 0000000..64b24f9
 +    ControlObject::set(ConfigKey("[RX3BeatFx]","xpad_hold"),0);EXPECT_EQ(0,enabled());
 +    ControlObject::set(ConfigKey("[RX3BeatFx]","bank_clear"),2);EXPECT_TRUE(panel.bankId(1).isEmpty());
 +    panel.selectEffect(effects->getBackendManager()->getManifestFromUniqueId("org.mixxx.effects.tremolo"),false);
-+    auto* pad=panel.findChild<WRx3XPad*>("RX3XPadSlider");
++    auto* pad=static_cast<WRx3XPad*>(panel.findChild<QSlider*>("RX3XPadSlider"));
 +    EXPECT_TRUE(pad->cells()[0].enabled);EXPECT_TRUE(pad->cells()[4].enabled);
 +    panel.positionPad(4.5/8);EXPECT_NEAR(4.0/3,rx3FxParameter(slot,"rate")->getValue(),1e-9);
 +    panel.selectEffect(effects->getBackendManager()->getManifestFromUniqueId("org.mixxx.effects.phaser"),false);
@@ -25456,10 +25457,10 @@ index 0000000..64b24f9
 +}
 diff --git a/src/test/rx3display_test.cpp b/src/test/rx3display_test.cpp
 new file mode 100644
-index 0000000..96fece2
+index 0000000..d637125
 --- /dev/null
 +++ b/src/test/rx3display_test.cpp
-@@ -0,0 +1,2664 @@
+@@ -0,0 +1,2663 @@
 +#include <gtest/gtest.h>
 +#include <QCoreApplication>
 +#include <QtTest>
@@ -25856,14 +25857,13 @@ index 0000000..96fece2
 +        ASSERT_TRUE(doc.setContent(QStringLiteral(
 +                "<HotcueButton><Rx3Badge>true</Rx3Badge><Hotcue>%1</Hotcue>"
 +                "<NumberStates>2</NumberStates></HotcueButton>").arg(hotcue)));
-+        WHotcueButton button("[Channel1]", nullptr);
++        WHotcueButton button(nullptr, "[Channel1]");
 +        button.setup(doc.documentElement(), context);
-+        auto* connection = new ControlParameterWidgetConnection(&button,
++        button.addAndSetDisplayConnection(std::make_unique<ControlParameterWidgetConnection>(&button,
 +                enabled.getKey(), nullptr,
 +                ControlParameterWidgetConnection::DIR_FROM_AND_TO_WIDGET,
-+                ControlParameterWidgetConnection::EMIT_ON_PRESS_AND_RELEASE);
-+        button.addConnection(connection);
-+        button.setDisplayConnection(connection);
++                ControlParameterWidgetConnection::EMIT_ON_PRESS_AND_RELEASE),
++                WBaseWidget::ConnectionSide::None);
 +        button.resize(120, 40);
 +        QFont font("Arial");
 +        font.setPixelSize(28);
@@ -26067,7 +26067,7 @@ index 0000000..96fece2
 +        m_width=100; m_height=100;
 +        m_audioSamplePerPixel=1;
 +        m_playMarkerPosition=.5;
-+        onPreRender(nullptr);
++        onPreRender();
 +    }
 +};
 +}
@@ -26436,7 +26436,7 @@ index 0000000..96fece2
 +    QTemporaryDir usb;
 +    ASSERT_TRUE(usb.isValid());
 +    QFile audio(usb.filePath("plain.wav"));ASSERT_TRUE(audio.open(QIODevice::WriteOnly));audio.write("fixture");audio.close();
-+    BrowseTableModel model(nullptr,trackCollectionManager(),nullptr);
++    BrowseTableModel model(nullptr,trackCollectionManager(),nullptr,"rx3test");
 +    model.setTransientUsbRoot(usb.path());
 +    const auto track=model.getTrackByRef(TrackRef::fromFilePath(audio.fileName()));
 +    ASSERT_TRUE(track);
@@ -28140,7 +28140,7 @@ index 44f3b2d..89a893d 100644
              // No offset compared to FPM_64BIT builds but rounding differences
 diff --git a/src/test/soundreconfiguration_test.cpp b/src/test/soundreconfiguration_test.cpp
 new file mode 100644
-index 0000000..ee3f838
+index 0000000..9f3aa56
 --- /dev/null
 +++ b/src/test/soundreconfiguration_test.cpp
 @@ -0,0 +1,201 @@
@@ -28248,7 +28248,7 @@ index 0000000..ee3f838
 +    if (!qEnvironmentVariableIsSet("NAUTIC_SYSTEM_OUTPUT_TEST")) {
 +        GTEST_SKIP() << "Set NAUTIC_SYSTEM_OUTPUT_TEST=1 to enumerate system audio hardware";
 +    }
-+    SoundManager manager(config(), m_pEngineMixer);
++    SoundManager manager(config(), m_pEngineMixer.get());
 +    const auto defaultOutput = manager.getSystemDefaultOutputDevice();
 +    ASSERT_TRUE(defaultOutput);
 +    if (qEnvironmentVariableIsSet("NAUTIC_EXPECT_DEFAULT_OUTPUT")) {
@@ -28296,7 +28296,7 @@ index 0000000..ee3f838
 +    if (!qEnvironmentVariableIsSet("NAUTIC_AUDIO_HARDWARE_TEST")) {
 +        GTEST_SKIP() << "Set NAUTIC_AUDIO_HARDWARE_TEST=1 with M2 and Inpulse 500 connected";
 +    }
-+    SoundManager manager(config(), m_pEngineMixer);
++    SoundManager manager(config(), m_pEngineMixer.get());
 +    SoundDevicePointer mainDevice;
 +    SoundDevicePointer hercules;
 +    for (const auto& device : manager.getDeviceList("Core Audio", true, false)) {
@@ -28317,7 +28317,7 @@ index 0000000..ee3f838
 +    const AudioOutput network(AudioPathType::RecordBroadcast, 0,
 +            mixxx::audio::ChannelCount::stereo(), 0);
 +    for (const auto& output : {main, headphones, booth, network}) {
-+        manager.registerOutput(output, m_pEngineMixer);
++        manager.registerOutput(output, m_pEngineMixer.get());
 +    }
 +    auto settings = manager.getConfig();
 +    settings.setAPI("Core Audio");
