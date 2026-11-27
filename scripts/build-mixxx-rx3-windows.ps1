@@ -107,7 +107,7 @@ try {
         '-DBUILD_TESTING=ON', '-DBUILD_BENCH=OFF', '-DOPTIMIZE=portable', '-DDEBUG_ASSERTIONS_FATAL=OFF',
         '-DBULK=ON', '-DFFMPEG=ON', '-DSTEM=ON', '-DHSS1394=ON', '-DLOCALECOMPARE=ON', '-DMAD=ON',
         '-DMEDIAFOUNDATION=ON', '-DMODPLUG=ON', '-DWAVPACK=ON', '-DDOWNLOAD_MANUAL=OFF')
-    Invoke-Checked -File cmake -Arguments @('--build', $build, '--target', 'mixxx', 'mixxx-test', 'NauticUpdateHelper', '--parallel', "$Jobs")
+    Invoke-Checked -File cmake -Arguments @('--build', $build, '--target', 'mixxx', 'mixxx-test', 'NauticUpdateHelper', '--parallel', "$Jobs", '--', '-k', '0')
     $env:QT_QPA_PLATFORM = 'offscreen'
     $env:NAUTIC_RX3_STYLESHEET = Join-Path $projectRoot 'skins\XDJ_RX3_Mixxx\style.qss'
     $env:NAUTIC_SKIN_DIR = (Join-Path $projectRoot 'skins\XDJ_RX3_Mixxx').Replace('\', '/')

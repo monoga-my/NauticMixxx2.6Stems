@@ -6602,7 +6602,7 @@ index d7ecc2c..c1dbfae 100644
      mixxx::audio::FramePos m_firstSoundFrameToVerify;
  
 diff --git a/src/engine/channels/enginemicrophone.cpp b/src/engine/channels/enginemicrophone.cpp
-index ee5afb8..3326dea 100644
+index ee5afb8..3cf2b6b 100644
 --- a/src/engine/channels/enginemicrophone.cpp
 +++ b/src/engine/channels/enginemicrophone.cpp
 @@ -15,12 +15,16 @@ EngineMicrophone::EngineMicrophone(const ChannelHandleAndGroup& handleGroup,
@@ -6619,7 +6619,7 @@ index ee5afb8..3326dea 100644
      m_pInputConfigured->addAlias(ConfigKey(getGroup(), QStringLiteral("enabled")));
  
      setMainMix(false); // Use "talkover" button to enable microphones
-+    m_rx3LowCut.setButtonMode(ControlPushButton::TOGGLE);
++    m_rx3LowCut.setButtonMode(mixxx::control::ButtonMode::Toggle);
  }
  
  EngineMicrophone::~EngineMicrophone() {
@@ -8433,7 +8433,7 @@ index 97669b3..944efd7 100644
              const CSAMPLE_GAIN mainMixGainInHeadphones,
              std::size_t bufferSize);
 diff --git a/src/engine/enginetalkoverducking.cpp b/src/engine/enginetalkoverducking.cpp
-index 60246a3..633bb41 100644
+index 60246a3..02fb27d 100644
 --- a/src/engine/enginetalkoverducking.cpp
 +++ b/src/engine/enginetalkoverducking.cpp
 @@ -3,6 +3,8 @@
@@ -8454,7 +8454,7 @@ index 60246a3..633bb41 100644
 +          m_rx3Enabled(ConfigKey(group, "rx3_talkover_enabled")),
 +          m_rx3Level(ConfigKey(group, "rx3_talkover_level"), -24, -6,
 +                  false, true, false, false, -24) {
-+    m_rx3Enabled.setButtonMode(ControlPushButton::TOGGLE);
++    m_rx3Enabled.setButtonMode(mixxx::control::ButtonMode::Toggle);
      m_pSampleRate = new ControlProxy(QStringLiteral("[App]"), QStringLiteral("samplerate"), this);
      m_pSampleRate->connectValueChanged(this,
              &EngineTalkoverDucking::slotSampleRateChanged,
