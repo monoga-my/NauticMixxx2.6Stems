@@ -1,0 +1,138 @@
+diff --git a/src/network/integratedupdater_win.cpp b/src/network/integratedupdater_win.cpp
+index b9af852..4902f65 100644
+--- a/src/network/integratedupdater_win.cpp
++++ b/src/network/integratedupdater_win.cpp
+@@ -27,7 +27,7 @@ class WindowsUpdater final : public IntegratedUpdater {
+         if (!QDir().mkpath(m_directory)) { fail(tr("Cannot create the update cache.")); return; }
+         m_manifest.clear();
+         m_payload.reset();
+-        request(QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/download/v" +
++        request(QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/download/v" +
+                         version() + "/UPDATE_WINDOWS.json"), false);
+     }
+     void installAndRelaunch() override {
+diff --git a/src/network/startupupdatechecker.cpp b/src/network/startupupdatechecker.cpp
+index a07a558..1a0680a 100644
+--- a/src/network/startupupdatechecker.cpp
++++ b/src/network/startupupdatechecker.cpp
+@@ -79,7 +79,7 @@ std::optional<UpdateRelease> StartupUpdateChecker::parseRelease(
+     }
+ 
+     // Construct the destination ourselves: never open a URL supplied by the feed.
+-    const QUrl page(QStringLiteral("https://github.com/nauticsoftware/NauticMixxx/releases/tag/") + tag);
++    const QUrl page(QStringLiteral("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/") + tag);
+     return UpdateRelease{latest->toString(), page};
+ }
+ 
+diff --git a/src/network/startupupdatechecker.h b/src/network/startupupdatechecker.h
+index 2ba8807..214df9a 100644
+--- a/src/network/startupupdatechecker.h
++++ b/src/network/startupupdatechecker.h
+@@ -24,7 +24,7 @@ class StartupUpdateChecker : public QObject {
+             AvailableCallback available,
+             QObject* parent = nullptr,
+             QUrl endpoint = QUrl(QStringLiteral(
+-                    "https://api.github.com/repos/nauticsoftware/NauticMixxx/releases/latest")),
++                    "https://api.github.com/repos/monoga-my/NauticMixxx2.6Stems/releases/latest")),
+             int timeoutMs = 5000);
+     ~StartupUpdateChecker() override;
+ 
+diff --git a/src/network/updatepayload.cpp b/src/network/updatepayload.cpp
+index 2ab21a7..3caf52f 100644
+--- a/src/network/updatepayload.cpp
++++ b/src/network/updatepayload.cpp
+@@ -30,7 +30,7 @@ QByteArray decode(const QJsonValue& value) {
+ } // namespace
+ 
+ QUrl UpdatePayload::url() const {
+-    return QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/download/v" + version + "/" + filename);
++    return QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/download/v" + version + "/" + filename);
+ }
+ 
+ bool verifyUpdateSignature(const unsigned char* data, size_t size,
+@@ -60,7 +60,7 @@ std::optional<UpdatePayload> parseUpdateManifest(const QByteArray& envelope,
+             json["product"].toString() != "NauticMixxx" || json["platform"].toString() != "windows-x64") {
+         return std::nullopt;
+     }
+-    const auto filename = QString("NauticMixxx-%1-Windows-x64-Setup.exe").arg(version);
++    const auto filename = QString("NauticMixxx2.6Stems-%1-Windows-x64-Setup.exe").arg(version);
+     const auto size = json["size"].toDouble(-1);
+     if (json["filename"].toString() != filename || size < 1 || size > kMaximumUpdateBytes ||
+             size != static_cast<qint64>(size)) return std::nullopt;
+diff --git a/src/test/integratedupdater_test.cpp b/src/test/integratedupdater_test.cpp
+index 0b50728..556d702 100644
+--- a/src/test/integratedupdater_test.cpp
++++ b/src/test/integratedupdater_test.cpp
+@@ -34,7 +34,7 @@ struct SignedFixture {
+         size_t size = publicKey.size();
+         EVP_PKEY_get_raw_public_key(key, reinterpret_cast<unsigned char*>(publicKey.data()), &size);
+         metadata = {{"product", "NauticMixxx"}, {"platform", "windows-x64"},
+-                {"version", "1.9.1"}, {"filename", "NauticMixxx-1.9.1-Windows-x64-Setup.exe"},
++                {"version", "1.9.1"}, {"filename", "NauticMixxx2.6Stems-1.9.1-Windows-x64-Setup.exe"},
+                 {"size", artifact.size()},
+                 {"sha256", QString::fromLatin1(QCryptographicHash::hash(artifact, QCryptographicHash::Sha256).toHex())},
+                 {"signature", QString::fromLatin1(sign(artifact).toBase64())}};
+@@ -105,7 +105,7 @@ TEST(UpdatePayloadTest, AcceptsSignedManifestAndPinsItsArtifactUrl) {
+     SignedFixture fixture;
+     const auto parsed = fixture.parse();
+     ASSERT_TRUE(parsed);
+-    EXPECT_EQ(QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/download/v1.9.1/NauticMixxx-1.9.1-Windows-x64-Setup.exe"), parsed->url());
++    EXPECT_EQ(QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/download/v1.9.1/NauticMixxx2.6Stems-1.9.1-Windows-x64-Setup.exe"), parsed->url());
+     EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.9.0", "1.10.0", fixture.publicKey));
+     EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.9.1", "1.9.1", fixture.publicKey));
+     EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.10.0", "1.9.1", fixture.publicKey));
+diff --git a/src/test/startupupdatechecker_test.cpp b/src/test/startupupdatechecker_test.cpp
+index 44f31c3..8cada78 100644
+--- a/src/test/startupupdatechecker_test.cpp
++++ b/src/test/startupupdatechecker_test.cpp
+@@ -73,7 +73,7 @@ TEST(StartupUpdateCheckerTest, ComparesProductVersionsNumericallyAndPinsDownload
+             releaseJson("v1.10.0"), "1.9.0", "");
+     ASSERT_TRUE(result);
+     EXPECT_EQ(QStringLiteral("1.10.0"), result->version);
+-    EXPECT_EQ(QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.10.0"),
++    EXPECT_EQ(QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.10.0"),
+             result->downloadPage);
+     EXPECT_TRUE(nautic::StartupUpdateChecker::parseRelease(releaseJson("1.7.0"), "1.6.0", ""));
+ }
+@@ -215,7 +215,7 @@ class StartupUpdateDialogTest : public MixxxTest {};
+ 
+ TEST_F(StartupUpdateDialogTest, SkipPersistsAcrossProfileRestartAndAllowsNextVersion) {
+     int downloads = 0;
+-    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.7.0")};
++    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.7.0")};
+     DlgStartupUpdate dialog("1.6.0", release,
+             [&](const QUrl&) { ++downloads; },
+             [this](const QString& version) {
+@@ -238,7 +238,7 @@ TEST_F(StartupUpdateDialogTest, SkipPersistsAcrossProfileRestartAndAllowsNextVer
+ }
+ 
+ TEST_F(StartupUpdateDialogTest, LaterAndWindowCloseLeaveVersionEligible) {
+-    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.7.0")};
++    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.7.0")};
+     int actions = 0;
+     DlgStartupUpdate dialog("1.6.0", release,
+             [&](const QUrl&) { ++actions; }, [&](const QString&) { ++actions; });
+@@ -257,7 +257,7 @@ TEST_F(StartupUpdateDialogTest, LaterAndWindowCloseLeaveVersionEligible) {
+ }
+ 
+ TEST_F(StartupUpdateDialogTest, DownloadUsesTheReleasePageWithoutSkipping) {
+-    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.7.0")};
++    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.7.0")};
+     QUrl destination;
+     int skipped = 0;
+     DlgStartupUpdate dialog("1.6.0", release,
+diff --git a/src/util/versionstore.cpp b/src/util/versionstore.cpp
+index d200742..39a50c4 100644
+--- a/src/util/versionstore.cpp
++++ b/src/util/versionstore.cpp
+@@ -77,7 +77,9 @@ QDateTime VersionStore::date() {
+ 
+ // static
+ QString VersionStore::applicationName() {
+-    return QStringLiteral("NauticMixxx");
++    // The 2.6 Stems fork keeps its own settings folder and library database,
++    // so it can be installed next to NauticMixxx 2.x without touching it.
++    return QStringLiteral("NauticMixxx2.6Stems");
+ }
+ 
+ // MSVC doesn't properly evaluate #if in macro arguments (such as QStringLiteral)

@@ -49,13 +49,13 @@ try {
     Invoke-Checked -File python -Arguments @((Join-Path $PSScriptRoot 'test-windows-installer-contract.py'))
     $WorkRoot = [IO.Path]::GetFullPath($WorkRoot)
     New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
-    $sourceArchive = Join-Path $WorkRoot 'mixxx-2.5.6.tar.gz'
-    Get-VerifiedDownload -Url 'https://github.com/mixxxdj/mixxx/archive/refs/tags/2.5.6.tar.gz' -Path $sourceArchive `
-        -Sha256 '9cfc9025d50d2511767ee52a07b8854f75c581f0585197d043bc219fcf9f9050'
-    $depsName = 'mixxx-deps-2.5-x64-windows-release-40c29ff'
+    $sourceArchive = Join-Path $WorkRoot 'mixxx-2.6-dfec39a.tar.gz'
+    Get-VerifiedDownload -Url 'https://github.com/mixxxdj/mixxx/archive/dfec39a465b43fa80646083086b1f1cf4ed501c3.tar.gz' -Path $sourceArchive `
+        -Sha256 '732b6468c760eb6b52e1edf7ba8fdfbaa47407cd7750ceca69577cfb730a7627'
+    $depsName = 'mixxx-deps-2.6-x64-windows-rel-a39faac'
     $depsArchive = Join-Path $WorkRoot ($depsName + '.zip')
-    Get-VerifiedDownload -Url ("https://downloads.mixxx.org/dependencies/2.5-rel/Windows/$depsName.zip") -Path $depsArchive `
-        -Sha256 'a9d809ae9c52d8a553af1bb8a58565649ced7b1f938d1d37c1c7d83ad53aacf3'
+    Get-VerifiedDownload -Url ("https://downloads.mixxx.org/dependencies/2.6-rel/Windows/$depsName.zip") -Path $depsArchive `
+        -Sha256 '550432599e16b5c626d485daa33210e692cfc80a0d728e35aec5b01dbf5d3c73'
     $depsRoot = Join-Path $WorkRoot 'buildenv'
     $deps = Join-Path $depsRoot $depsName
     if (-not (Test-Path (Join-Path $deps '.rx3-extracted'))) {
@@ -65,9 +65,9 @@ try {
         if (-not (Test-Path (Join-Path $deps 'installed\x64-windows-release\bin\Qt6Core.dll'))) { throw 'Dependencies are incomplete.' }
         Set-Content -LiteralPath (Join-Path $deps '.rx3-extracted') -Value $depsName
     }
-    $source = Join-Path $WorkRoot 'mixxx-2.5.6'
+    $source = Join-Path $WorkRoot 'mixxx-dfec39a465b43fa80646083086b1f1cf4ed501c3'
     $patches = @(Get-ChildItem (Join-Path $projectRoot 'patches\00[0-9][0-9]-*.patch') | Sort-Object Name)
-    if ($patches.Count -ne 49) { throw 'One or more of the forty-nine NauticMixxx patches is missing.' }
+    if ($patches.Count -ne 2) { throw 'One of the two NauticMixxx 2.6 patches is missing.' }
     $patchState = ($patches | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join ','
     if (-not (Test-Path $source)) {
         Invoke-Checked -File tar -Arguments @('-xzf', $sourceArchive, '-C', $WorkRoot)
@@ -105,7 +105,7 @@ try {
         '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5', "-DMIXXX_VCPKG_ROOT=$deps",
         '-DVCPKG_TARGET_TRIPLET=x64-windows-release', '-DQT6=ON', '-DQML=OFF', '-DAU_EFFECTS=OFF',
         '-DBUILD_TESTING=ON', '-DBUILD_BENCH=OFF', '-DOPTIMIZE=portable', '-DDEBUG_ASSERTIONS_FATAL=OFF',
-        '-DBULK=ON', '-DFFMPEG=OFF', '-DHSS1394=ON', '-DLOCALECOMPARE=ON', '-DMAD=ON',
+        '-DBULK=ON', '-DFFMPEG=ON', '-DSTEM=ON', '-DHSS1394=ON', '-DLOCALECOMPARE=ON', '-DMAD=ON',
         '-DMEDIAFOUNDATION=ON', '-DMODPLUG=ON', '-DWAVPACK=ON', '-DDOWNLOAD_MANUAL=OFF')
     Invoke-Checked -File cmake -Arguments @('--build', $build, '--target', 'mixxx', 'mixxx-test', 'NauticUpdateHelper', '--parallel', "$Jobs")
     $env:QT_QPA_PLATFORM = 'offscreen'
@@ -130,7 +130,7 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'skins\XDJ_RX3_Mixxx') -Destination (Join-Path $stage 'skins') -Recurse -Force
     Copy-Item -LiteralPath $testXml -Destination (Join-Path $stage 'rx3-tests.xml')
-    $info = @{ version = (Get-Content -LiteralPath (Join-Path $projectRoot 'VERSION') -Raw).Trim(); product = 'NauticMixxx'; platform = 'windows-x64'; baseMixxxVersion = '2.5.6'; testsPassed = $true; patches = $patchState;
+    $info = @{ version = (Get-Content -LiteralPath (Join-Path $projectRoot 'VERSION') -Raw).Trim(); product = 'NauticMixxx'; platform = 'windows-x64'; baseMixxxVersion = '2.6-dfec39a'; testsPassed = $true; patches = $patchState;
         executableSha256 = (Get-FileHash (Join-Path $stage 'NauticMixxx.exe') -Algorithm SHA256).Hash.ToLowerInvariant() }
     $info | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'rx3-build.json') -Encoding UTF8
     $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
