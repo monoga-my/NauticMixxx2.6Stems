@@ -25457,10 +25457,10 @@ index 0000000..d5fcd7f
 +}
 diff --git a/src/test/rx3display_test.cpp b/src/test/rx3display_test.cpp
 new file mode 100644
-index 0000000..2c08b98
+index 0000000..b1b369b
 --- /dev/null
 +++ b/src/test/rx3display_test.cpp
-@@ -0,0 +1,2673 @@
+@@ -0,0 +1,2676 @@
 +#include <gtest/gtest.h>
 +#include <QCoreApplication>
 +#include <QtTest>
@@ -26088,6 +26088,9 @@ index 0000000..2c08b98
 +    Rx3MarkerLayerRenderer renderer;
 +    ASSERT_TRUE(renderer.init());
 +    renderer.setup(doc.documentElement(),context); renderer.prepare();
++    // Put the CUE exactly where the renderer has the playhead (2.6 reads the
++    // published play position without a display clock differently).
++    if (renderer.getTruePosSample() >= 0) position.set(renderer.getTruePosSample());
 +    auto mark=WaveformMarkPointer::create("[Channel1]",doc.documentElement().firstChildElement("Mark"),
 +            context,0,*renderer.getWaveformSignalColors(),Cue::kNoHotCue);
 +    renderer.setMarkPositions({{mark,46}});
@@ -28357,10 +28360,10 @@ index 0000000..9f3aa56
 +}
 diff --git a/src/test/startupupdatechecker_test.cpp b/src/test/startupupdatechecker_test.cpp
 new file mode 100644
-index 0000000..44f31c3
+index 0000000..74638fd
 --- /dev/null
 +++ b/src/test/startupupdatechecker_test.cpp
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,276 @@
 +#include <gtest/gtest.h>
 +
 +#include <QCoreApplication>
@@ -28491,7 +28494,8 @@ index 0000000..44f31c3
 +    checker.check();
 +    runEvents(50);
 +    EXPECT_EQ(1, server.requests);
-+    EXPECT_TRUE(server.lastRequest.contains("User-Agent: NauticMixxx/1.6.0"));
++    // Qt 6 in Mixxx 2.6 may send header names in lower case.
++    EXPECT_TRUE(server.lastRequest.toLower().contains("user-agent: nauticmixxx/1.6.0"));
 +    EXPECT_FALSE(server.lastRequest.toLower().contains("authorization:"));
 +}
 +

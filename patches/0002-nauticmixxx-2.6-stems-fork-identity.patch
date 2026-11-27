@@ -81,55 +81,6 @@ index 0b50728..556d702 100644
      EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.9.0", "1.10.0", fixture.publicKey));
      EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.9.1", "1.9.1", fixture.publicKey));
      EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.10.0", "1.9.1", fixture.publicKey));
-diff --git a/src/test/startupupdatechecker_test.cpp b/src/test/startupupdatechecker_test.cpp
-index 44f31c3..f893e94 100644
---- a/src/test/startupupdatechecker_test.cpp
-+++ b/src/test/startupupdatechecker_test.cpp
-@@ -73,7 +73,7 @@ TEST(StartupUpdateCheckerTest, ComparesProductVersionsNumericallyAndPinsDownload
-             releaseJson("v1.10.0"), "1.9.0", "");
-     ASSERT_TRUE(result);
-     EXPECT_EQ(QStringLiteral("1.10.0"), result->version);
--    EXPECT_EQ(QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.10.0"),
-+    EXPECT_EQ(QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.10.0"),
-             result->downloadPage);
-     EXPECT_TRUE(nautic::StartupUpdateChecker::parseRelease(releaseJson("1.7.0"), "1.6.0", ""));
- }
-@@ -128,7 +128,7 @@ TEST(StartupUpdateCheckerTest, AsynchronousRequestRunsOnlyOnceWithoutCredentials
-     checker.check();
-     runEvents(50);
-     EXPECT_EQ(1, server.requests);
--    EXPECT_TRUE(server.lastRequest.contains("User-Agent: NauticMixxx/1.6.0"));
-+    EXPECT_TRUE(server.lastRequest.contains("User-Agent: NauticMixxx2.6Stems/1.6.0"));
-     EXPECT_FALSE(server.lastRequest.toLower().contains("authorization:"));
- }
- 
-@@ -215,7 +215,7 @@ class StartupUpdateDialogTest : public MixxxTest {};
- 
- TEST_F(StartupUpdateDialogTest, SkipPersistsAcrossProfileRestartAndAllowsNextVersion) {
-     int downloads = 0;
--    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.7.0")};
-+    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.7.0")};
-     DlgStartupUpdate dialog("1.6.0", release,
-             [&](const QUrl&) { ++downloads; },
-             [this](const QString& version) {
-@@ -238,7 +238,7 @@ TEST_F(StartupUpdateDialogTest, SkipPersistsAcrossProfileRestartAndAllowsNextVer
- }
- 
- TEST_F(StartupUpdateDialogTest, LaterAndWindowCloseLeaveVersionEligible) {
--    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.7.0")};
-+    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.7.0")};
-     int actions = 0;
-     DlgStartupUpdate dialog("1.6.0", release,
-             [&](const QUrl&) { ++actions; }, [&](const QString&) { ++actions; });
-@@ -257,7 +257,7 @@ TEST_F(StartupUpdateDialogTest, LaterAndWindowCloseLeaveVersionEligible) {
- }
- 
- TEST_F(StartupUpdateDialogTest, DownloadUsesTheReleasePageWithoutSkipping) {
--    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/nauticsoftware/NauticMixxx/releases/tag/v1.7.0")};
-+    const nautic::UpdateRelease release{"1.7.0", QUrl("https://github.com/monoga-my/NauticMixxx2.6Stems/releases/tag/v1.7.0")};
-     QUrl destination;
-     int skipped = 0;
-     DlgStartupUpdate dialog("1.6.0", release,
 diff --git a/src/util/versionstore.cpp b/src/util/versionstore.cpp
 index d200742..39a50c4 100644
 --- a/src/util/versionstore.cpp

@@ -99,10 +99,10 @@ index bd49e2c..c5df5cf 100644
      return QFileInfo::exists(cachePath(audioPath));
  }
 diff --git a/src/test/rx3display_test.cpp b/src/test/rx3display_test.cpp
-index 2c08b98..d9c3ff0 100644
+index b1b369b..b0f1b5b 100644
 --- a/src/test/rx3display_test.cpp
 +++ b/src/test/rx3display_test.cpp
-@@ -2574,7 +2574,7 @@ TEST_F(Rx3ReferenceScaleTest, MenuHoldOpensUtilityWithoutReleaseOpeningToolsAndR
+@@ -2577,7 +2577,7 @@ TEST_F(Rx3ReferenceScaleTest, MenuHoldOpensUtilityWithoutReleaseOpeningToolsAndR
          QTest::mouseRelease(button,Qt::LeftButton);EXPECT_TRUE(utility->isVisible());EXPECT_EQ("UTILITY",breadcrumb->text());
          auto* table=utility->findChild<QTableWidget*>("RX3UtilitySettings");ASSERT_TRUE(table);
          QStringList categories;for(int i=0;i<table->rowCount();++i) if(table->columnSpan(i,0)==2) categories.push_back(table->item(i,0)->text());
