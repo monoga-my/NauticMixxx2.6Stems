@@ -7739,7 +7739,7 @@ index ae053e4..0c88ea2 100644
      bool m_enableState;
      EffectChainMixMode::Type m_mixMode;
 diff --git a/src/engine/enginebuffer.cpp b/src/engine/enginebuffer.cpp
-index d2591dd..54078c7 100644
+index d2591dd..5409567 100644
 --- a/src/engine/enginebuffer.cpp
 +++ b/src/engine/enginebuffer.cpp
 @@ -112,6 +112,9 @@ EngineBuffer::EngineBuffer(const QString& group,
@@ -8124,7 +8124,7 @@ index d2591dd..54078c7 100644
 +        if (!playing && m_pRx3VinylMode->toBool()) actions |= SlipPause;
 +        if (m_pRateControl->isSlipScratchActive() || m_pRx3ReleaseFx->rateFxActive()) actions |= SlipScratch;
 +        if (m_pLoopingControl->isLoopingEnabled() &&
-+                (!m_pLoopingControl->loopWasEnabledBeforeSlipEnable() ||
++                (!m_pLoopingControl->loopOrRepeatWasEnabledBeforeSlipEnable() ||
 +                        m_pLoopingControl->isLoopRollActive())) actions |= SlipLoop;
 +        if (reverse) actions |= SlipReverse;
 +        if (hotcue) actions |= SlipHotcue;
@@ -15933,10 +15933,10 @@ index 0000000..2dfae07
 +} // namespace mixxx::rekordbox
 diff --git a/src/library/rekordbox/rekordboxwaveformimporter.cpp b/src/library/rekordbox/rekordboxwaveformimporter.cpp
 new file mode 100644
-index 0000000..0a71d1a
+index 0000000..127a06d
 --- /dev/null
 +++ b/src/library/rekordbox/rekordboxwaveformimporter.cpp
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,346 @@
 +#include "library/rekordbox/rekordboxwaveformimporter.h"
 +
 +#include <QtGlobal>
@@ -16046,7 +16046,8 @@ index 0000000..0a71d1a
 +    auto waveform = WaveformPointer(new Waveform(sampleRate.value(),
 +            frameLength,
 +            desiredVisualSampleRate,
-+            maxVisualSamples));
++            maxVisualSamples,
++            0));
 +    const int dataSize = waveform->getDataSize();
 +    const int outputFrames = dataSize / mixxx::kAnalysisChannels;
 +    if (outputFrames <= 0 || !waveform->data()) {
@@ -18687,10 +18688,20 @@ index a2795f8..c436423 100644
  
  QWidget* SkinLoader::loadConfiguredSkin(QWidget* pParent,
 diff --git a/src/soundio/sounddeviceportaudio.cpp b/src/soundio/sounddeviceportaudio.cpp
-index 9138c85..f160a05 100644
+index 9138c85..46dd56e 100644
 --- a/src/soundio/sounddeviceportaudio.cpp
 +++ b/src/soundio/sounddeviceportaudio.cpp
-@@ -390,8 +390,13 @@ SoundDeviceStatus SoundDevicePortAudio::open(bool isClkRefDevice, int syncBuffer
+@@ -98,8 +98,7 @@ SoundDevicePortAudio::SoundDevicePortAudio(UserSettingsPointer config,
+           m_syncBuffers(2),
+           m_invalidTimeInfoCount(0),
+           m_lastCallbackEntrytoDacSecs(0),
+-          m_callbackResult(paAbort),
+-          m_bFinished(false) {
++          m_callbackResult(paAbort) {
+     // Setting parent class members:
+     m_hostAPI = Pa_GetHostApiInfo(deviceInfo->hostApi)->name;
+     m_sampleRate = mixxx::audio::SampleRate::fromDouble(deviceInfo->defaultSampleRate);
+@@ -390,8 +389,13 @@ SoundDeviceStatus SoundDevicePortAudio::open(bool isClkRefDevice, int syncBuffer
  #endif
  
      // Set the finished callback. See makeStreamInactiveAndWait()
@@ -18706,7 +18717,7 @@ index 9138c85..f160a05 100644
  
      // Tell the callback to return paContinue, once running.
      m_callbackResult.store(paContinue, std::memory_order_release);
-@@ -448,9 +453,7 @@ void paFinishedCallback(void* soundDevice) {
+@@ -448,9 +452,7 @@ void paFinishedCallback(void* soundDevice) {
  
  void SoundDevicePortAudio::finishedCallback() {
      // Called by paFinishedCallback
@@ -18717,7 +18728,7 @@ index 9138c85..f160a05 100644
  }
  
  void SoundDevicePortAudio::makeStreamInactiveAndWait() {
-@@ -463,12 +466,12 @@ void SoundDevicePortAudio::makeStreamInactiveAndWait() {
+@@ -463,12 +465,12 @@ void SoundDevicePortAudio::makeStreamInactiveAndWait() {
  
      // We wait until the stream has become inactive, by waiting until the
      // finishedCallback - as set with Pa_SetStreamFinishedCallback - has
@@ -18733,7 +18744,7 @@ index 9138c85..f160a05 100644
              // The timeout should not be reached, because when the process
              // callback returns paAbort, the stream will finish as soon as possible.
              // We have it as a last resort in case inactivating the stream stalls.
-@@ -497,11 +500,16 @@ SoundDeviceStatus SoundDevicePortAudio::close() {
+@@ -497,11 +499,16 @@ SoundDeviceStatus SoundDevicePortAudio::close() {
          } else {
              // Tell the process callback to return paAbort and wait for the
              // callback set with Pa_SetStreamFinishedCallback to be called.
@@ -31346,7 +31357,7 @@ index ee3c6ae..1b642d1 100644
      
      DISALLOW_COPY_AND_ASSIGN(WaveformRendererPreroll);
 diff --git a/src/waveform/renderers/waveformrenderersignalbase.cpp b/src/waveform/renderers/waveformrenderersignalbase.cpp
-index 6612180..c567264 100644
+index 6612180..c42f81a 100644
 --- a/src/waveform/renderers/waveformrenderersignalbase.cpp
 +++ b/src/waveform/renderers/waveformrenderersignalbase.cpp
 @@ -174,7 +174,7 @@ void WaveformRendererSignalBase::getGains(float* pAllGain,
@@ -31354,26 +31365,22 @@ index 6612180..c567264 100644
  
          // Only adjust low/mid/high gains if EQs are enabled.
 -        if (m_pEQEnabled->get() > 0.0) {
-+        if (factory->eqAffectsWaveform()) {
++        if (WaveformWidgetFactory::instance()->eqAffectsWaveform()) {
              if (m_pLowFilterControlObject &&
                      m_pMidFilterControlObject &&
                      m_pHighFilterControlObject) {
 diff --git a/src/waveform/renderers/waveformrendermarkbase.cpp b/src/waveform/renderers/waveformrendermarkbase.cpp
-index ac1d39c..871f9c3 100644
+index ac1d39c..e1f679b 100644
 --- a/src/waveform/renderers/waveformrendermarkbase.cpp
 +++ b/src/waveform/renderers/waveformrendermarkbase.cpp
-@@ -12,8 +12,11 @@ WaveformRenderMarkBase::WaveformRenderMarkBase(
+@@ -12,6 +12,7 @@ WaveformRenderMarkBase::WaveformRenderMarkBase(
  }
  
  void WaveformRenderMarkBase::setup(const QDomNode& node, const SkinContext& context) {
 +    m_showUntilNextMark = context.selectBool(node, "ShowUntilNextMark", true);
      WaveformSignalColors signalColors = *m_pWaveformRenderer->getWaveformSignalColors();
      m_marks.setup(m_pWaveformRenderer->getGroup(), node, context, signalColors);
-+    m_marks.connectSamplePositionChanged(this, &WaveformRenderMarkBase::onMarkChanged);
-+    m_marks.connectSampleEndPositionChanged(this, &WaveformRenderMarkBase::onMarkChanged);
      m_marks.connectVisibleChanged(this, &WaveformRenderMarkBase::onMarkChanged);
- }
- 
 diff --git a/src/waveform/renderers/waveformrendermarkbase.h b/src/waveform/renderers/waveformrendermarkbase.h
 index c1959c4..67c22c4 100644
 --- a/src/waveform/renderers/waveformrendermarkbase.h
@@ -33848,7 +33855,7 @@ index c9dd62d..f5411ef 100644
 +    bool m_rx3Pressed=false;bool m_rx3Held=false;
  };
 diff --git a/src/widget/woverview.cpp b/src/widget/woverview.cpp
-index 76205ff..b24f20b 100644
+index 76205ff..80c12e5 100644
 --- a/src/widget/woverview.cpp
 +++ b/src/widget/woverview.cpp
 @@ -1,3 +1,4 @@
@@ -33907,10 +33914,10 @@ index 76205ff..b24f20b 100644
      m_pReplayGainBoost->connectValueChanged(this, &WOverview::slotScalingChanged);
      m_pReplayGainEnabled->connectValueChanged(this, &WOverview::slotScalingChanged);
      m_pReplayGainDefaultBoost->connectValueChanged(this, &WOverview::slotScalingChanged);
-+    connect(widgetFactory, &WaveformWidgetFactory::overviewDivisionsChanged,
++    connect(pWidgetFactory, &WaveformWidgetFactory::overviewDivisionsChanged,
 +            this, [this] { update(); });
  
-+    connect(widgetFactory, &WaveformWidgetFactory::waveformStyleChanged, this, [this] {
++    connect(pWidgetFactory, &WaveformWidgetFactory::waveformStyleChanged, this, [this] {
 +        if (m_rx3Overview) {
 +            m_waveformSourceImage = QImage();
 +            m_waveformImageScaled = QImage();
@@ -37035,7 +37042,7 @@ index 0000000..f725d3d
 +#include "widget/wrx3browserutility.h"
 diff --git a/src/widget/wrx3browsertools.h b/src/widget/wrx3browsertools.h
 new file mode 100644
-index 0000000..4e5aacc
+index 0000000..22f5a34
 --- /dev/null
 +++ b/src/widget/wrx3browsertools.h
 @@ -0,0 +1,306 @@
@@ -37147,7 +37154,7 @@ index 0000000..4e5aacc
 +inline void WRx3Browser::showPreviewTools() {
 +    if(!m_toolTrack) {m_tools->message("Select a track first.");return;}
 +    if(!m_toolPreview) {
-+        m_toolPreview=std::make_unique<rx3::TouchPreview>([this](TrackPointer track){emit m_backend->loadTrackToPlayer(track,"[PreviewDeck1]",false);});
++        m_toolPreview=std::make_unique<rx3::TouchPreview>([this](TrackPointer track){emit m_backend->loadTrackToPlayer(track,"[PreviewDeck1]",mixxx::StemChannelSelection(),false);});
 +        connect(&PlayerInfo::instance(),&PlayerInfo::trackChanged,this,[this](const QString& group,TrackPointer track,TrackPointer){
 +            if(group=="[PreviewDeck1]" && m_toolPreview) m_toolPreview->completed(track);
 +        });
@@ -37304,7 +37311,7 @@ index 0000000..4e5aacc
 +    const auto& binding=track->getSourceBinding();const int index=origin->ids.indexOf(binding.rekordboxId());
 +    if(index<0 || index+1>=origin->ids.size()) return;
 +    const auto next=m_backend->rekordboxFeature()->temporaryTrackForRoot(origin->root,origin->ids[index+1]);
-+    if(next) {const auto saved=*origin;m_origins.insert(next->getLocation(),saved);m_continuousLoads.insert(group+next->getLocation());emit m_backend->loadTrackToPlayer(next,group,ControlObject::get(ConfigKey(group,"rx3_auto_cue"))<=0);}
++    if(next) {const auto saved=*origin;m_origins.insert(next->getLocation(),saved);m_continuousLoads.insert(group+next->getLocation());emit m_backend->loadTrackToPlayer(next,group,mixxx::StemChannelSelection(),ControlObject::get(ConfigKey(group,"rx3_auto_cue"))<=0);}
 +}
 +
 +inline void WRx3Browser::showBeatFxTools() {
@@ -39054,7 +39061,7 @@ index 0000000..2c2db37
 +};
 diff --git a/src/widget/wrx3trackinfo.h b/src/widget/wrx3trackinfo.h
 new file mode 100644
-index 0000000..d3be0d8
+index 0000000..7f51ea9
 --- /dev/null
 +++ b/src/widget/wrx3trackinfo.h
 @@ -0,0 +1,169 @@
@@ -39197,7 +39204,7 @@ index 0000000..d3be0d8
 +        static const QStringList prefixes={"♫  ","♙  ","▣  ","◷  ","BPM  ","♯  ","","○  ","▣  ","▦  "};
 +        for(int row=0;row<10;++row) {
 +            auto* item=m_fields->item(row);item->setSizeHint(QSize(1,qMax(26,m_fields->height()/10)));
-+            item->setText(row==6?QString(m_pending,QChar(0x2605))+QString(5-m_pending,QChar(0x2606)):prefixes[row]+m_data.values.value(row));
++            item->setText(row==6?QString(QString(m_pending,QChar(0x2605))+QString(5-m_pending,QChar(0x2606))):QString(prefixes[row]+m_data.values.value(row)));
 +            item->setToolTip(m_data.values.value(row));
 +        }
 +        m_trackNumber->setText(m_data.location.isEmpty()?"No track selected":m_data.number>0?
@@ -39450,7 +39457,7 @@ index 40e3da3..b1ecc0e 100644
  #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
          if (file.exists() && !file.remove()) {
 diff --git a/src/widget/wtracktableview.cpp b/src/widget/wtracktableview.cpp
-index 7c30fab..29ef313 100644
+index 7c30fab..344430c 100644
 --- a/src/widget/wtracktableview.cpp
 +++ b/src/widget/wtracktableview.cpp
 @@ -1,6 +1,19 @@
@@ -39817,7 +39824,7 @@ index 7c30fab..29ef313 100644
 +        if (index.isValid() && columnNameOfIndex(index) == "preview") {
 +            if (!m_touchPreview) {
 +                m_touchPreview = std::make_unique<rx3::TouchPreview>([this](TrackPointer track) {
-+                    emit loadTrackToPlayer(track, "[PreviewDeck1]", false);
++                    emit loadTrackToPlayer(track, "[PreviewDeck1]", mixxx::StemChannelSelection(), false);
 +                });
 +                connect(&PlayerInfo::instance(), &PlayerInfo::trackChanged, this,
 +                        [this](const QString& group, TrackPointer track, TrackPointer) {
