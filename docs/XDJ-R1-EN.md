@@ -34,7 +34,7 @@ XML uses hexadecimal.
 | Deck | AUTO BEAT LOOP press | Starts a loop of the deck's loop size (4 beats at first, then the last size used). Press again to leave the loop. SHIFT + press re-enters the last loop |
 | Deck | AUTO BEAT LOOP turn | Right doubles, left halves the loop (and the next loop's size). SHIFT + turn jumps by the beat-jump size |
 | Deck | HOT CUE A, B, C, CALL | Hot cues 1–4: set a cue, or jump to it. Lit when the cue is set. SHIFT + button deletes the cue |
-| Deck | MODE | Switches A/B/C/CALL to the **KEY** layer, where MODE goes dark: A = key up, B = key down, C = match key to the other deck, CALL = back to the original key. Press MODE again for hot cues (the unit sends MODE as an on/off state; both are handled) |
+| Deck | MODE | Cycles A/B/C/CALL through **HOT CUE** (MODE lit), **KEY** (MODE dark: A = key up, B = key down, C = match key to the other deck, CALL = original key) and **STEMS** (MODE blinking: A = instruments, B = bass, C = drums, CALL = vocals; press mutes, SHIFT solos). See [STEMS-EN.md](STEMS-EN.md) |
 | Beat FX | TRANS / FLANGER / ECHO | Turns that effect on for that deck and makes it the **edited** one (its button flashes). Several can run at once, on both decks at the same time. Press another lit button to edit that one instead |
 | Beat FX | SHIFT + TRANS / FLANGER / ECHO / ROLL | Turns that effect off |
 | Beat FX | ROLL | Loop roll on that deck at its BEAT size (same on/edit/off rules) |
