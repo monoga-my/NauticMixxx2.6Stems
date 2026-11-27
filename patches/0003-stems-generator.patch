@@ -1,0 +1,1196 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e0089f9..dd17e7e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -2850,6 +2850,40 @@ if(STEM)
+       src/widget/wtrackstemmenu.cpp
+       src/widget/wstemlabel.cpp
+   )
++  # NauticMixxx: prepare stems from any track (HTDemucs + NI stem writer).
++  target_sources(
++    mixxx-lib
++    PRIVATE
++      src/stems/rx3stemjobs.cpp
++      src/stems/rx3stemseparator.cpp
++      src/stems/rx3stemwriter.cpp
++  )
++  set(
++    NAUTIC_ONNXRUNTIME_ROOT
++    ""
++    CACHE PATH
++    "Extracted Microsoft.ML.OnnxRuntime.DirectML NuGet package"
++  )
++  set(NAUTIC_DIRECTML_DLL "" CACHE FILEPATH "DirectML.dll for GPU stem separation")
++  if(NAUTIC_ONNXRUNTIME_ROOT)
++    set(NAUTIC_ORT_NATIVE "${NAUTIC_ONNXRUNTIME_ROOT}/runtimes/win-x64/native")
++    target_compile_definitions(mixxx-lib PUBLIC NAUTIC_ONNX)
++    target_include_directories(
++      mixxx-lib
++      SYSTEM
++      PRIVATE "${NAUTIC_ONNXRUNTIME_ROOT}/build/native/include"
++    )
++    target_link_libraries(mixxx-lib PRIVATE "${NAUTIC_ORT_NATIVE}/onnxruntime.lib")
++    install(
++      FILES
++        "${NAUTIC_ORT_NATIVE}/onnxruntime.dll"
++        "${NAUTIC_ORT_NATIVE}/onnxruntime_providers_shared.dll"
++      DESTINATION "${MIXXX_INSTALL_BINDIR}"
++    )
++    if(NAUTIC_DIRECTML_DLL)
++      install(FILES "${NAUTIC_DIRECTML_DLL}" DESTINATION "${MIXXX_INSTALL_BINDIR}")
++    endif()
++  endif()
+   if(QOPENGL)
+     target_sources(
+       mixxx-lib
+@@ -3191,6 +3225,9 @@ if(APPLE)
+ elseif(WIN32)
+   target_sources(mixxx-lib PRIVATE src/network/integratedupdater_win.cpp)
+ endif()
++if(BUILD_TESTING AND STEM)
++  target_sources(mixxx-test PRIVATE src/test/rx3stems_test.cpp)
++endif()
+ if(BUILD_TESTING)
+   target_sources(mixxx-test PRIVATE src/test/integratedupdater_test.cpp)
+   target_link_libraries(mixxx-test PRIVATE OpenSSL::Crypto)
+diff --git a/src/stems/rx3stemjobs.cpp b/src/stems/rx3stemjobs.cpp
+new file mode 100644
+index 0000000..bd49e2c
+--- /dev/null
++++ b/src/stems/rx3stemjobs.cpp
+@@ -0,0 +1,302 @@
++#include "stems/rx3stemjobs.h"
++
++#include <QCryptographicHash>
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QNetworkAccessManager>
++#include <QNetworkReply>
++#include <QtConcurrentRun>
++#include <QtDebug>
++#include <cmath>
++
++#include "moc_rx3stemjobs.cpp"
++#include "sources/soundsourceproxy.h"
++#include "stems/rx3stemseparator.h"
++#include "stems/rx3stemwriter.h"
++#include "track/track.h"
++#include "util/samplebuffer.h"
++
++extern "C" {
++#include <libavutil/channel_layout.h>
++#include <libavutil/opt.h>
++#include <libswresample/swresample.h>
++}
++
++namespace rx3 {
++
++namespace {
++
++/// Decodes an audio file to interleaved stereo float.
++bool decode(const QString& audioPath,
++        std::vector<float>* pInterleaved,
++        int* pSampleRate,
++        const std::function<bool(double)>& progress) {
++    auto pTrack = Track::newTemporary(mixxx::FileAccess(mixxx::FileInfo(audioPath)));
++    SoundSourceProxy proxy(pTrack);
++    mixxx::AudioSource::OpenParams params;
++    params.setChannelCount(mixxx::audio::ChannelCount::stereo());
++    const auto pSource = proxy.openAudioSource(params);
++    if (!pSource) {
++        return false;
++    }
++    const auto range = pSource->frameIndexRange();
++    *pSampleRate = static_cast<int>(pSource->getSignalInfo().getSampleRate().value());
++    pInterleaved->assign(static_cast<std::size_t>(range.length()) * 2, 0.f);
++    constexpr SINT kChunkFrames = 65536;
++    SINT position = range.start();
++    while (position < range.end()) {
++        const auto next = mixxx::IndexRange::forward(
++                position, std::min(kChunkFrames, range.end() - position));
++        const auto read = pSource->readSampleFrames(mixxx::WritableSampleFrames(next,
++                mixxx::SampleBuffer::WritableSlice(
++                        pInterleaved->data() + 2 * (position - range.start()),
++                        2 * next.length())));
++        if (read.frameIndexRange().empty()) {
++            break;
++        }
++        position = read.frameIndexRange().end();
++        if (progress && !progress(static_cast<double>(position - range.start()) / range.length())) {
++            return false;
++        }
++    }
++    pInterleaved->resize(static_cast<std::size_t>(position - range.start()) * 2);
++    return !pInterleaved->empty();
++}
++
++/// Resamples interleaved stereo float with libswresample.
++std::vector<float> resample(const std::vector<float>& input, int fromRate, int toRate) {
++    if (fromRate == toRate || input.empty()) {
++        return input;
++    }
++    SwrContext* pSwr = nullptr;
++#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
++    AVChannelLayout stereo;
++    av_channel_layout_default(&stereo, 2);
++    swr_alloc_set_opts2(&pSwr, &stereo, AV_SAMPLE_FMT_FLT, toRate,
++            &stereo, AV_SAMPLE_FMT_FLT, fromRate, 0, nullptr);
++#else
++    pSwr = swr_alloc_set_opts(nullptr, AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_FLT, toRate,
++            AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_FLT, fromRate, 0, nullptr);
++#endif
++    if (!pSwr || swr_init(pSwr) < 0) {
++        swr_free(&pSwr);
++        return {};
++    }
++    const int inFrames = static_cast<int>(input.size() / 2);
++    const int outCapacity = static_cast<int>(
++            std::ceil(static_cast<double>(inFrames) * toRate / fromRate)) + 4096;
++    std::vector<float> output(static_cast<std::size_t>(outCapacity) * 2);
++    const auto* pIn = reinterpret_cast<const uint8_t*>(input.data());
++    auto* pOut = reinterpret_cast<uint8_t*>(output.data());
++    int written = swr_convert(pSwr, &pOut, outCapacity, &pIn, inFrames);
++    if (written >= 0) {
++        uint8_t* pTail = reinterpret_cast<uint8_t*>(output.data() + 2 * written);
++        const int tail = swr_convert(pSwr, &pTail, outCapacity - written, nullptr, 0);
++        if (tail > 0) {
++            written += tail;
++        }
++    }
++    swr_free(&pSwr);
++    if (written <= 0) {
++        return {};
++    }
++    output.resize(static_cast<std::size_t>(written) * 2);
++    return output;
++}
++
++} // namespace
++
++StemJobs::StemJobs(const QString& dataDirectory, QObject* pParent)
++        : QObject(pParent),
++          m_dataDirectory(dataDirectory) {
++    connect(&m_watcher, &QFutureWatcher<QString>::finished, this, [this] {
++        const QString error = m_watcher.result();
++        const bool ok = error.isEmpty();
++        m_lastMessage = ok ? QStringLiteral("STEMS READY: ") + QFileInfo(m_current).completeBaseName()
++                           : error;
++        emit trackFinished(m_current, ok, error);
++        m_current.clear();
++        m_progress = 0;
++        startNext();
++    });
++}
++
++StemJobs::~StemJobs() {
++    m_cancel = true;
++    m_watcher.waitForFinished();
++}
++
++QString StemJobs::cachePathFor(const QString& dataDirectory, const QString& audioPath) {
++    const QFileInfo info(audioPath);
++    const QString identity = info.absoluteFilePath() + QLatin1Char('|') +
++            QString::number(info.size()) + QLatin1Char('|') +
++            QString::number(info.lastModified().toMSecsSinceEpoch());
++    const QString key = QString::fromLatin1(
++            QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha1).toHex());
++    return QDir(dataDirectory).filePath(QStringLiteral("stems/") + key + QStringLiteral(".stem.mp4"));
++}
++
++bool StemJobs::hasStems(const QString& audioPath) const {
++    return QFileInfo::exists(cachePath(audioPath));
++}
++
++QString StemJobs::modelPath() const {
++    return QDir(m_dataDirectory).filePath(QStringLiteral("models/htdemucs.onnx"));
++}
++
++bool StemJobs::modelReady() const {
++    return QFileInfo(modelPath()).size() == kModelBytes;
++}
++
++void StemJobs::downloadModel() {
++    if (modelReady() || m_pDownload) {
++        return;
++    }
++    QDir().mkpath(QFileInfo(modelPath()).absolutePath());
++    m_pModelFile = std::make_unique<QFile>(modelPath() + QStringLiteral(".part"));
++    if (!m_pModelFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
++        m_lastMessage = QStringLiteral("Cannot save the stem model: ") + m_pModelFile->errorString();
++        emit modelChanged();
++        return;
++    }
++    m_pModelHash = std::make_unique<QCryptographicHash>(QCryptographicHash::Sha256);
++    if (!m_pNetwork) {
++        m_pNetwork = new QNetworkAccessManager(this);
++    }
++    QNetworkRequest request{QUrl(QString::fromLatin1(kModelUrl))};
++    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
++            QNetworkRequest::NoLessSafeRedirectPolicy);
++    m_pDownload = m_pNetwork->get(request);
++    m_modelProgress = 0;
++    connect(m_pDownload, &QNetworkReply::readyRead, this, [this] {
++        const QByteArray data = m_pDownload->readAll();
++        m_pModelHash->addData(data);
++        m_pModelFile->write(data);
++    });
++    connect(m_pDownload, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64) {
++        m_modelProgress = static_cast<double>(received) / kModelBytes;
++        emit modelChanged();
++    });
++    connect(m_pDownload, &QNetworkReply::finished, this, &StemJobs::finishModelDownload);
++    emit modelChanged();
++}
++
++void StemJobs::finishModelDownload() {
++    QNetworkReply* pReply = m_pDownload;
++    m_pDownload = nullptr;
++    m_pModelFile->write(pReply->readAll());
++    m_pModelFile->close();
++    const QString partPath = m_pModelFile->fileName();
++    const bool ok = pReply->error() == QNetworkReply::NoError &&
++            m_pModelHash->result().toHex() == QByteArray(kModelSha256);
++    pReply->deleteLater();
++    if (ok) {
++        QFile::remove(modelPath());
++        QFile::rename(partPath, modelPath());
++        m_lastMessage = QStringLiteral("STEM MODEL READY");
++    } else {
++        QFile::remove(partPath);
++        m_lastMessage = QStringLiteral("STEM MODEL DOWNLOAD FAILED");
++    }
++    m_pModelFile.reset();
++    m_pModelHash.reset();
++    m_modelProgress = ok ? 1 : 0;
++    emit modelChanged();
++    if (ok) {
++        startNext();
++    }
++}
++
++int StemJobs::enqueue(const QStringList& audioPaths) {
++    int added = 0;
++    for (const auto& path : audioPaths) {
++        if (path.isEmpty() || hasStems(path) || m_queue.contains(path) || path == m_current) {
++            continue;
++        }
++        m_queue.append(path);
++        ++added;
++    }
++    emit changed();
++    if (!modelReady()) {
++        downloadModel();
++        return added;
++    }
++    startNext();
++    return added;
++}
++
++void StemJobs::cancelAll() {
++    m_queue.clear();
++    m_cancel = true;
++    emit changed();
++}
++
++int StemJobs::queued() const {
++    return static_cast<int>(m_queue.size()) + (m_current.isEmpty() ? 0 : 1);
++}
++
++QString StemJobs::currentTrack() const {
++    return m_current;
++}
++
++void StemJobs::startNext() {
++    if (m_watcher.isRunning() || m_queue.isEmpty() || !modelReady()) {
++        emit changed();
++        return;
++    }
++    m_cancel = false;
++    m_current = m_queue.takeFirst();
++    m_progress = 0;
++    const QString source = m_current;
++    const QString output = cachePath(source);
++    const QString model = modelPath();
++    m_watcher.setFuture(QtConcurrent::run([this, source, output, model] {
++        return prepare(source, output, model, [this](double fraction) {
++            m_progress = fraction;
++            QMetaObject::invokeMethod(this, &StemJobs::changed, Qt::QueuedConnection);
++            return !m_cancel.load();
++        });
++    }));
++    emit changed();
++}
++
++QString StemJobs::prepare(const QString& audioPath,
++        const QString& outputPath,
++        const QString& modelPath,
++        const std::function<bool(double)>& progress) {
++    std::vector<float> mix;
++    int sampleRate = 0;
++    if (!decode(audioPath, &mix, &sampleRate, [&](double f) { return progress(0.08 * f); })) {
++        return QStringLiteral("Cannot read ") + QFileInfo(audioPath).fileName();
++    }
++    mix = resample(mix, sampleRate, StemSeparator::kSampleRate);
++    if (mix.empty()) {
++        return QStringLiteral("Cannot resample ") + QFileInfo(audioPath).fileName();
++    }
++    StemSeparator separator(modelPath);
++    if (!separator.isReady()) {
++        return separator.errorString();
++    }
++    std::array<std::vector<float>, StemSeparator::kSources> stems;
++    if (!separator.separate(mix, &stems, [&](double f) { return progress(0.08 + 0.84 * f); })) {
++        return separator.errorString().isEmpty() ? QStringLiteral("Cancelled")
++                                                 : separator.errorString();
++    }
++    progress(0.93);
++    QDir().mkpath(QFileInfo(outputPath).absolutePath());
++    const QString temporary = outputPath + QStringLiteral(".part.mp4");
++    QString error;
++    if (!writeStemFile(temporary, StemSeparator::kSampleRate, mix, stems, &error)) {
++        return error;
++    }
++    QFile::remove(outputPath);
++    if (!QFile::rename(temporary, outputPath)) {
++        QFile::remove(temporary);
++        return QStringLiteral("Cannot save the stem file");
++    }
++    progress(1.0);
++    return {};
++}
++
++} // namespace rx3
+diff --git a/src/stems/rx3stemjobs.h b/src/stems/rx3stemjobs.h
+new file mode 100644
+index 0000000..dd63ad8
+--- /dev/null
++++ b/src/stems/rx3stemjobs.h
+@@ -0,0 +1,98 @@
++#pragma once
++
++#include <QFutureWatcher>
++#include <QMutex>
++#include <QObject>
++#include <QPointer>
++#include <QStringList>
++#include <atomic>
++#include <functional>
++#include <memory>
++
++class QNetworkAccessManager;
++class QNetworkReply;
++class QFile;
++class QCryptographicHash;
++
++namespace rx3 {
++
++/// Prepares stems in the background: decode a track, separate it with
++/// HTDemucs and write an NI stem file into the stem cache
++/// (<settings>/stems/<key>.stem.mp4). One track at a time, in queue order.
++/// The separation model is downloaded once, on request, and verified.
++class StemJobs : public QObject {
++    Q_OBJECT
++  public:
++    static constexpr const char* kModelUrl =
++            "https://github.com/mixxxdj/demucs/releases/download/"
++            "v4.0.1-19-gd182d42-onnxmodel/htdemucs.onnx";
++    static constexpr const char* kModelSha256 =
++            "db37d1314ac1e1051e7978d25ef45b3f1d3f43c837678752f592c0f2deca752d";
++    static constexpr qint64 kModelBytes = 304413278;
++
++    StemJobs(const QString& dataDirectory, QObject* pParent = nullptr);
++    ~StemJobs() override;
++
++    /// Where the stem file for this audio file is (or will be) cached.
++    static QString cachePathFor(const QString& dataDirectory, const QString& audioPath);
++    QString cachePath(const QString& audioPath) const {
++        return cachePathFor(m_dataDirectory, audioPath);
++    }
++    bool hasStems(const QString& audioPath) const;
++
++    QString modelPath() const;
++    bool modelReady() const;
++    bool modelDownloading() const {
++        return m_pDownload != nullptr;
++    }
++    double modelProgress() const {
++        return m_modelProgress;
++    }
++    void downloadModel();
++
++    /// Adds tracks that have no stems yet; returns how many were queued.
++    int enqueue(const QStringList& audioPaths);
++    void cancelAll();
++    int queued() const;
++    QString currentTrack() const;
++    double currentProgress() const {
++        return m_progress.load();
++    }
++    bool busy() const {
++        return m_watcher.isRunning();
++    }
++    QString lastMessage() const {
++        return m_lastMessage;
++    }
++
++    /// Decodes, separates and writes one track (any thread). Returns an
++    /// empty string on success, otherwise the reason.
++    static QString prepare(const QString& audioPath,
++            const QString& outputPath,
++            const QString& modelPath,
++            const std::function<bool(double)>& progress);
++
++  signals:
++    void changed();
++    void trackFinished(const QString& audioPath, bool ok, const QString& message);
++    void modelChanged();
++
++  private:
++    void startNext();
++    void finishModelDownload();
++
++    const QString m_dataDirectory;
++    QStringList m_queue;
++    QString m_current;
++    QString m_lastMessage;
++    std::atomic<double> m_progress{0};
++    std::atomic<bool> m_cancel{false};
++    QFutureWatcher<QString> m_watcher;
++    QNetworkAccessManager* m_pNetwork = nullptr;
++    QPointer<QNetworkReply> m_pDownload;
++    std::unique_ptr<QFile> m_pModelFile;
++    std::unique_ptr<QCryptographicHash> m_pModelHash;
++    double m_modelProgress = 0;
++};
++
++} // namespace rx3
+diff --git a/src/stems/rx3stemseparator.cpp b/src/stems/rx3stemseparator.cpp
+new file mode 100644
+index 0000000..695f967
+--- /dev/null
++++ b/src/stems/rx3stemseparator.cpp
+@@ -0,0 +1,244 @@
++#include "stems/rx3stemseparator.h"
++
++#include <QtDebug>
++#include <algorithm>
++#include <cmath>
++#include <random>
++
++#ifdef NAUTIC_ONNX
++#include <onnxruntime_cxx_api.h>
++#ifdef _WIN32
++#include <dml_provider_factory.h>
++#endif
++#endif
++
++namespace rx3 {
++
++namespace {
++constexpr int kSegmentSamples = 343980; // 7.8 s, fixed by the exported model
++constexpr float kOverlap = 0.25f;
++constexpr float kMaxShiftSeconds = 0.5f;
++constexpr int kFftHop = 1024;
++// Padding of the reference implementation (STFT alignment inside the model).
++constexpr int kPad = (kFftHop / 2) * 3;
++constexpr int kFrames = (kSegmentSamples + kFftHop - 1) / kFftHop;
++constexpr int kPadEnd = kPad + kFrames * kFftHop - kSegmentSamples;
++constexpr int kPaddedSegment = kSegmentSamples + kPad + kPadEnd;
++} // namespace
++
++std::vector<float> StemSeparator::segmentWeights(int segmentSamples) {
++    std::vector<float> weight(static_cast<std::size_t>(segmentSamples));
++    const int half = segmentSamples / 2;
++    for (int i = 0; i < half; ++i) {
++        weight[i] = static_cast<float>(i + 1);
++        weight[segmentSamples - 1 - i] = static_cast<float>(i + 1);
++    }
++    if (segmentSamples % 2) {
++        weight[half] = static_cast<float>(half + 1);
++    }
++    const float maximum = *std::max_element(weight.begin(), weight.end());
++    for (auto& w : weight) {
++        w /= maximum;
++    }
++    return weight;
++}
++
++#ifdef NAUTIC_ONNX
++
++struct StemSeparator::Impl {
++    Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "nautic-stems"};
++    std::unique_ptr<Ort::Session> session;
++    std::string inputName;
++    std::string outputName;
++};
++
++StemSeparator::StemSeparator(const QString& modelPath)
++        : m_impl(std::make_unique<Impl>()) {
++    try {
++#ifdef _WIN32
++        const std::wstring path = modelPath.toStdWString();
++#else
++        const std::string path = modelPath.toStdString();
++#endif
++        auto open = [&](bool gpu) {
++            Ort::SessionOptions options;
++            options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
++#ifdef _WIN32
++            if (gpu) {
++                // DirectML needs sequential execution without memory patterns.
++                options.DisableMemPattern();
++                options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
++                Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(options, 0));
++            }
++#else
++            Q_UNUSED(gpu);
++#endif
++            m_impl->session = std::make_unique<Ort::Session>(m_impl->env, path.c_str(), options);
++        };
++        try {
++#ifdef _WIN32
++            open(true);
++            m_gpu = true;
++#else
++            open(false);
++#endif
++        } catch (const Ort::Exception& gpuError) {
++            qWarning() << "Stems: GPU separation unavailable, using the CPU:" << gpuError.what();
++            m_gpu = false;
++            open(false);
++        }
++        Ort::AllocatorWithDefaultOptions allocator;
++        m_impl->inputName = m_impl->session->GetInputNameAllocated(0, allocator).get();
++        m_impl->outputName = m_impl->session->GetOutputNameAllocated(0, allocator).get();
++        const auto shape = m_impl->session->GetOutputTypeInfo(0)
++                                   .GetTensorTypeAndShapeInfo()
++                                   .GetShape();
++        if (shape.size() != 4 || shape[1] != kSources) {
++            m_error = QStringLiteral("Unexpected stem model output");
++            return;
++        }
++        m_ready = true;
++    } catch (const Ort::Exception& error) {
++        m_error = QString::fromUtf8(error.what());
++    }
++}
++
++StemSeparator::~StemSeparator() = default;
++
++bool StemSeparator::separate(const std::vector<float>& interleavedMix,
++        std::array<std::vector<float>, kSources>* pInterleavedStems,
++        const Progress& progress) {
++    if (!m_ready || interleavedMix.size() < 2) {
++        return false;
++    }
++    const int length = static_cast<int>(interleavedMix.size() / 2);
++    const int maxShift = static_cast<int>(kMaxShiftSeconds * kSampleRate);
++
++    // Mean and standard deviation of the mono reference.
++    double sum = 0;
++    for (int i = 0; i < length; ++i) {
++        sum += 0.5 * (interleavedMix[2 * i] + interleavedMix[2 * i + 1]);
++    }
++    const float mean = static_cast<float>(sum / length);
++    double variance = 0;
++    for (int i = 0; i < length; ++i) {
++        const double mono = 0.5 * (interleavedMix[2 * i] + interleavedMix[2 * i + 1]) - mean;
++        variance += mono * mono;
++    }
++    const float deviation = std::max(1e-8f,
++            static_cast<float>(std::sqrt(variance / std::max(1, length - 1))));
++
++    // Planar, normalised, zero-padded by maxShift on both sides.
++    const int paddedLength = length + 2 * maxShift;
++    std::array<std::vector<float>, 2> padded{
++            std::vector<float>(paddedLength, 0.f), std::vector<float>(paddedLength, 0.f)};
++    for (int i = 0; i < length; ++i) {
++        padded[0][maxShift + i] = (interleavedMix[2 * i] - mean) / deviation;
++        padded[1][maxShift + i] = (interleavedMix[2 * i + 1] - mean) / deviation;
++    }
++    std::mt19937 generator(std::random_device{}());
++    const int shift = std::uniform_int_distribution<int>(0, maxShift - 1)(generator);
++    const int shiftedLength = length + maxShift - shift;
++
++    const int stride = static_cast<int>((1.f - kOverlap) * kSegmentSamples);
++    const auto weight = segmentWeights(kSegmentSamples);
++    std::vector<float> out(static_cast<std::size_t>(kSources) * 2 * shiftedLength, 0.f);
++    std::vector<float> weightSum(shiftedLength, 0.f);
++
++    const std::array<int64_t, 3> inputShape{1, 2, kSegmentSamples};
++    std::vector<float> input(2 * static_cast<std::size_t>(kSegmentSamples));
++    std::vector<float> paddedChunk(kPaddedSegment);
++    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
++    const char* inputNames[] = {m_impl->inputName.c_str()};
++    const char* outputNames[] = {m_impl->outputName.c_str()};
++
++    const int chunks = (shiftedLength + stride - 1) / stride;
++    int chunk = 0;
++    try {
++        for (int offset = 0; offset < shiftedLength; offset += stride, ++chunk) {
++            const int chunkLength = std::min(kSegmentSamples, shiftedLength - offset);
++            const int start = (kPaddedSegment - chunkLength) / 2;
++            for (int channel = 0; channel < 2; ++channel) {
++                std::fill(paddedChunk.begin(), paddedChunk.end(), 0.f);
++                std::copy_n(padded[channel].begin() + shift + offset,
++                        chunkLength,
++                        paddedChunk.begin() + kPad + start);
++                std::copy_n(paddedChunk.begin() + kPad,
++                        kSegmentSamples,
++                        input.begin() + channel * kSegmentSamples);
++            }
++            Ort::Value tensor = Ort::Value::CreateTensor<float>(memory,
++                    input.data(),
++                    input.size(),
++                    inputShape.data(),
++                    inputShape.size());
++            auto outputs = m_impl->session->Run(Ort::RunOptions{nullptr},
++                    inputNames,
++                    &tensor,
++                    1,
++                    outputNames,
++                    1);
++            const float* result = outputs[0].GetTensorData<float>();
++            for (int source = 0; source < kSources; ++source) {
++                for (int channel = 0; channel < 2; ++channel) {
++                    const float* plane = result +
++                            (static_cast<std::size_t>(source) * 2 + channel) * kSegmentSamples;
++                    float* target = out.data() +
++                            (static_cast<std::size_t>(source) * 2 + channel) * shiftedLength +
++                            offset;
++                    for (int k = 0; k < chunkLength; ++k) {
++                        const int index = std::min(k + start, kSegmentSamples - 1);
++                        target[k] += weight[k] * plane[index];
++                    }
++                }
++            }
++            for (int k = 0; k < chunkLength; ++k) {
++                weightSum[offset + k] += weight[k];
++            }
++            if (progress && !progress(static_cast<double>(chunk + 1) / chunks)) {
++                return false;
++            }
++        }
++    } catch (const Ort::Exception& error) {
++        m_error = QString::fromUtf8(error.what());
++        return false;
++    }
++
++    const int trim = maxShift - shift;
++    for (int source = 0; source < kSources; ++source) {
++        auto& stem = (*pInterleavedStems)[source];
++        stem.assign(static_cast<std::size_t>(length) * 2, 0.f);
++        for (int channel = 0; channel < 2; ++channel) {
++            const float* plane = out.data() +
++                    (static_cast<std::size_t>(source) * 2 + channel) * shiftedLength;
++            for (int i = 0; i < length; ++i) {
++                const int index = trim + i;
++                const float w = weightSum[index] > 0 ? weightSum[index] : 1.f;
++                stem[2 * i + channel] = plane[index] / w * deviation + mean;
++            }
++        }
++    }
++    return true;
++}
++
++#else // NAUTIC_ONNX
++
++struct StemSeparator::Impl {};
++
++StemSeparator::StemSeparator(const QString& modelPath)
++        : m_impl(std::make_unique<Impl>()),
++          m_error(QStringLiteral("This build has no stem separation engine")) {
++    Q_UNUSED(modelPath);
++}
++
++StemSeparator::~StemSeparator() = default;
++
++bool StemSeparator::separate(const std::vector<float>&,
++        std::array<std::vector<float>, kSources>*,
++        const Progress&) {
++    return false;
++}
++
++#endif // NAUTIC_ONNX
++
++} // namespace rx3
+diff --git a/src/stems/rx3stemseparator.h b/src/stems/rx3stemseparator.h
+new file mode 100644
+index 0000000..6cbc258
+--- /dev/null
++++ b/src/stems/rx3stemseparator.h
+@@ -0,0 +1,55 @@
++#pragma once
++
++#include <QString>
++#include <array>
++#include <functional>
++#include <memory>
++#include <vector>
++
++namespace rx3 {
++
++/// Four-source music separation with HTDemucs (Mixxx's ONNX export,
++/// github.com/mixxxdj/demucs). Input and output are interleaved stereo float
++/// at 44.1 kHz. Sources come out in NI stem order: drums, bass, other
++/// (instruments), vocals.
++///
++/// The segmenting follows the reference C++ in mixxxdj/demucs
++/// (cppscripts/src/model_apply.cpp): 7.8 s segments with 25 % overlap,
++/// triangular cross-fade weights, mean/std normalisation and a random shift.
++class StemSeparator {
++  public:
++    static constexpr int kSampleRate = 44100;
++    static constexpr int kSources = 4;
++    /// Return false to cancel.
++    using Progress = std::function<bool(double fraction)>;
++
++    explicit StemSeparator(const QString& modelPath);
++    ~StemSeparator();
++
++    bool isReady() const {
++        return m_ready;
++    }
++    QString errorString() const {
++        return m_error;
++    }
++    /// True when ONNX Runtime runs on the GPU (DirectML).
++    bool usesGpu() const {
++        return m_gpu;
++    }
++
++    bool separate(const std::vector<float>& interleavedMix,
++            std::array<std::vector<float>, kSources>* pInterleavedStems,
++            const Progress& progress);
++
++    /// The overlap-add weights of one segment (exposed for tests).
++    static std::vector<float> segmentWeights(int segmentSamples);
++
++  private:
++    struct Impl;
++    std::unique_ptr<Impl> m_impl;
++    bool m_ready = false;
++    bool m_gpu = false;
++    QString m_error;
++};
++
++} // namespace rx3
+diff --git a/src/stems/rx3stemwriter.cpp b/src/stems/rx3stemwriter.cpp
+new file mode 100644
+index 0000000..13c6272
+--- /dev/null
++++ b/src/stems/rx3stemwriter.cpp
+@@ -0,0 +1,294 @@
++#include "stems/rx3stemwriter.h"
++
++#include <QFile>
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QJsonObject>
++#include <QtEndian>
++#include <algorithm>
++
++extern "C" {
++#include <libavcodec/avcodec.h>
++#include <libavformat/avformat.h>
++#include <libavutil/channel_layout.h>
++#include <libavutil/opt.h>
++}
++
++namespace rx3 {
++
++const std::array<QString, 4>& StemNames::names() {
++    static const std::array<QString, 4> kNames{QStringLiteral("Drums"),
++            QStringLiteral("Bass"),
++            QStringLiteral("Instruments"),
++            QStringLiteral("Vocals")};
++    return kNames;
++}
++
++const std::array<QString, 4>& StemNames::colors() {
++    // NauticMixxx Aero palette.
++    static const std::array<QString, 4> kColors{QStringLiteral("#6FD6FF"),
++            QStringLiteral("#4A96FF"),
++            QStringLiteral("#C3A8FF"),
++            QStringLiteral("#FF8AC8")};
++    return kColors;
++}
++
++QByteArray stemManifest() {
++    QJsonArray stems;
++    for (int i = 0; i < 4; ++i) {
++        stems.append(QJsonObject{{QStringLiteral("name"), StemNames::names()[i]},
++                {QStringLiteral("color"), StemNames::colors()[i]}});
++    }
++    const QJsonObject disabled{{QStringLiteral("enabled"), false}};
++    return QJsonDocument(QJsonObject{{QStringLiteral("version"), 1},
++                                 {QStringLiteral("stems"), stems},
++                                 {QStringLiteral("mastering_dsp"),
++                                         QJsonObject{{QStringLiteral("compressor"), disabled},
++                                                 {QStringLiteral("limiter"), disabled}}}})
++            .toJson(QJsonDocument::Compact);
++}
++
++namespace {
++
++QByteArray box(const char* type, const QByteArray& payload) {
++    QByteArray result(8, '\0');
++    qToBigEndian<quint32>(static_cast<quint32>(8 + payload.size()), result.data());
++    std::copy_n(type, 4, result.data() + 4);
++    return result + payload;
++}
++
++quint32 boxSize(const QByteArray& data, qsizetype offset) {
++    return qFromBigEndian<quint32>(data.constData() + offset);
++}
++
++void setBoxSize(QByteArray* pData, qsizetype offset, quint32 size) {
++    qToBigEndian<quint32>(size, pData->data() + offset);
++}
++
++QString averror(int code) {
++    char text[AV_ERROR_MAX_STRING_SIZE] = {};
++    av_strerror(code, text, sizeof(text));
++    return QString::fromUtf8(text);
++}
++
++} // namespace
++
++bool appendStemManifest(const QString& path, const QByteArray& manifest, QString* pError) {
++    QFile file(path);
++    if (!file.open(QIODevice::ReadWrite)) {
++        *pError = file.errorString();
++        return false;
++    }
++    // Find the top-level moov box; it must be the last box.
++    qint64 offset = 0;
++    qint64 moovOffset = -1;
++    quint32 moovSize = 0;
++    const qint64 fileSize = file.size();
++    while (offset + 8 <= fileSize) {
++        file.seek(offset);
++        const QByteArray header = file.read(8);
++        const quint32 size = qFromBigEndian<quint32>(header.constData());
++        if (size < 8) {
++            *pError = QStringLiteral("Unsupported MP4 box layout");
++            return false;
++        }
++        if (header.mid(4, 4) == "moov") {
++            moovOffset = offset;
++            moovSize = size;
++        }
++        offset += size;
++    }
++    if (moovOffset < 0 || moovOffset + moovSize != fileSize) {
++        *pError = QStringLiteral("The MP4 movie box is not at the end of the file");
++        return false;
++    }
++    file.seek(moovOffset);
++    QByteArray moov = file.read(moovSize);
++    const QByteArray stem = box("stem", manifest);
++    // Look for moov/udta.
++    qsizetype child = 8;
++    qsizetype udta = -1;
++    while (child + 8 <= moov.size()) {
++        const quint32 size = boxSize(moov, child);
++        if (size < 8) {
++            break;
++        }
++        if (moov.mid(child + 4, 4) == "udta") {
++            udta = child;
++            break;
++        }
++        child += size;
++    }
++    if (udta >= 0) {
++        const quint32 udtaSize = boxSize(moov, udta);
++        moov.insert(udta + udtaSize, stem);
++        setBoxSize(&moov, udta, udtaSize + static_cast<quint32>(stem.size()));
++    } else {
++        moov.append(box("udta", stem));
++    }
++    setBoxSize(&moov, 0, static_cast<quint32>(moov.size()));
++    file.seek(moovOffset);
++    if (file.write(moov) != moov.size()) {
++        *pError = file.errorString();
++        return false;
++    }
++    return true;
++}
++
++bool writeStemFile(const QString& path,
++        int sampleRate,
++        const std::vector<float>& mix,
++        const std::array<std::vector<float>, 4>& stems,
++        QString* pError) {
++    const std::array<const std::vector<float>*, 5> tracks{
++            &mix, &stems[0], &stems[1], &stems[2], &stems[3]};
++    const QByteArray file = path.toUtf8();
++    AVFormatContext* pFormat = nullptr;
++    int result = avformat_alloc_output_context2(&pFormat, nullptr, "mp4", file.constData());
++    if (result < 0 || !pFormat) {
++        *pError = QStringLiteral("Cannot create the MP4 file: ") + averror(result);
++        return false;
++    }
++    const AVCodec* pCodec = avcodec_find_encoder(AV_CODEC_ID_AAC);
++    if (!pCodec) {
++        avformat_free_context(pFormat);
++        *pError = QStringLiteral("No AAC encoder available");
++        return false;
++    }
++    std::array<AVCodecContext*, 5> encoders{};
++    std::array<AVStream*, 5> streams{};
++    auto cleanup = [&] {
++        for (auto*& pEncoder : encoders) {
++            avcodec_free_context(&pEncoder);
++        }
++        if (pFormat && !(pFormat->oformat->flags & AVFMT_NOFILE) && pFormat->pb) {
++            avio_closep(&pFormat->pb);
++        }
++        avformat_free_context(pFormat);
++        pFormat = nullptr;
++    };
++    for (int t = 0; t < 5; ++t) {
++        AVCodecContext* pEncoder = avcodec_alloc_context3(pCodec);
++        encoders[t] = pEncoder;
++        pEncoder->sample_rate = sampleRate;
++        pEncoder->sample_fmt = AV_SAMPLE_FMT_FLTP;
++        pEncoder->bit_rate = 256000;
++#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
++        av_channel_layout_default(&pEncoder->ch_layout, 2);
++#else
++        pEncoder->channels = 2;
++        pEncoder->channel_layout = AV_CH_LAYOUT_STEREO;
++#endif
++        pEncoder->time_base = AVRational{1, sampleRate};
++        if (pFormat->oformat->flags & AVFMT_GLOBALHEADER) {
++            pEncoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
++        }
++        result = avcodec_open2(pEncoder, pCodec, nullptr);
++        if (result < 0) {
++            *pError = QStringLiteral("Cannot open the AAC encoder: ") + averror(result);
++            cleanup();
++            return false;
++        }
++        AVStream* pStream = avformat_new_stream(pFormat, nullptr);
++        streams[t] = pStream;
++        avcodec_parameters_from_context(pStream->codecpar, pEncoder);
++        pStream->time_base = pEncoder->time_base;
++        pStream->disposition = t == 0 ? AV_DISPOSITION_DEFAULT : 0;
++    }
++    result = avio_open(&pFormat->pb, file.constData(), AVIO_FLAG_WRITE);
++    if (result < 0) {
++        *pError = QStringLiteral("Cannot write the stem file: ") + averror(result);
++        cleanup();
++        return false;
++    }
++    result = avformat_write_header(pFormat, nullptr);
++    if (result < 0) {
++        *pError = QStringLiteral("Cannot write the MP4 header: ") + averror(result);
++        cleanup();
++        return false;
++    }
++
++    AVPacket* pPacket = av_packet_alloc();
++    AVFrame* pFrame = av_frame_alloc();
++    auto drain = [&](int t) -> bool {
++        while (true) {
++            const int code = avcodec_receive_packet(encoders[t], pPacket);
++            if (code == AVERROR(EAGAIN) || code == AVERROR_EOF) {
++                return true;
++            }
++            if (code < 0) {
++                *pError = QStringLiteral("AAC encoding failed: ") + averror(code);
++                return false;
++            }
++            av_packet_rescale_ts(pPacket, encoders[t]->time_base, streams[t]->time_base);
++            pPacket->stream_index = streams[t]->index;
++            if (av_interleaved_write_frame(pFormat, pPacket) < 0) {
++                *pError = QStringLiteral("Cannot write audio to the stem file");
++                return false;
++            }
++        }
++    };
++    const int frameSize = encoders[0]->frame_size > 0 ? encoders[0]->frame_size : 1024;
++    const std::size_t frames = mix.size() / 2;
++    bool ok = true;
++    for (std::size_t position = 0; ok && position < frames; position += frameSize) {
++        const int count = static_cast<int>(std::min<std::size_t>(frameSize, frames - position));
++        for (int t = 0; ok && t < 5; ++t) {
++            av_frame_unref(pFrame);
++            pFrame->nb_samples = count;
++            pFrame->format = AV_SAMPLE_FMT_FLTP;
++            pFrame->sample_rate = sampleRate;
++#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
++            av_channel_layout_copy(&pFrame->ch_layout, &encoders[t]->ch_layout);
++#else
++            pFrame->channels = 2;
++            pFrame->channel_layout = AV_CH_LAYOUT_STEREO;
++#endif
++            if (av_frame_get_buffer(pFrame, 0) < 0) {
++                *pError = QStringLiteral("Out of memory while encoding stems");
++                ok = false;
++                break;
++            }
++            const auto& source = *tracks[t];
++            auto* pLeft = reinterpret_cast<float*>(pFrame->data[0]);
++            auto* pRight = reinterpret_cast<float*>(pFrame->data[1]);
++            for (int i = 0; i < count; ++i) {
++                const std::size_t index = 2 * (position + i);
++                pLeft[i] = index < source.size() ? source[index] : 0.f;
++                pRight[i] = index + 1 < source.size() ? source[index + 1] : 0.f;
++            }
++            pFrame->pts = static_cast<int64_t>(position);
++            if (avcodec_send_frame(encoders[t], pFrame) < 0) {
++                *pError = QStringLiteral("AAC encoding failed");
++                ok = false;
++                break;
++            }
++            ok = drain(t);
++        }
++    }
++    for (int t = 0; ok && t < 5; ++t) {
++        avcodec_send_frame(encoders[t], nullptr);
++        ok = drain(t);
++    }
++    if (ok) {
++        result = av_write_trailer(pFormat);
++        ok = result >= 0;
++        if (!ok) {
++            *pError = QStringLiteral("Cannot finish the stem file: ") + averror(result);
++        }
++    }
++    av_frame_free(&pFrame);
++    av_packet_free(&pPacket);
++    cleanup();
++    if (!ok) {
++        QFile::remove(path);
++        return false;
++    }
++    if (!appendStemManifest(path, stemManifest(), pError)) {
++        QFile::remove(path);
++        return false;
++    }
++    return true;
++}
++
++} // namespace rx3
+diff --git a/src/stems/rx3stemwriter.h b/src/stems/rx3stemwriter.h
+new file mode 100644
+index 0000000..c743b04
+--- /dev/null
++++ b/src/stems/rx3stemwriter.h
+@@ -0,0 +1,32 @@
++#pragma once
++
++#include <QByteArray>
++#include <QString>
++#include <array>
++#include <vector>
++
++namespace rx3 {
++
++/// The four stems NauticMixxx writes, in NI stem order.
++struct StemNames {
++    static const std::array<QString, 4>& names();
++    static const std::array<QString, 4>& colors();
++};
++
++/// The NI stem manifest (JSON) stored in moov/udta/stem.
++QByteArray stemManifest();
++
++/// Adds a moov/udta/stem box holding the manifest. The file must end with its
++/// moov box (FFmpeg's default MP4 layout), so no chunk offsets move.
++bool appendStemManifest(const QString& path, const QByteArray& manifest, QString* pError);
++
++/// Writes an NI stem file (.stem.mp4) Mixxx 2.6 can play: five stereo AAC
++/// tracks, the mix first, then drums, bass, instruments and vocals.
++/// All buffers are interleaved stereo float at the given sample rate.
++bool writeStemFile(const QString& path,
++        int sampleRate,
++        const std::vector<float>& mix,
++        const std::array<std::vector<float>, 4>& stems,
++        QString* pError);
++
++} // namespace rx3
+diff --git a/src/test/rx3stems_test.cpp b/src/test/rx3stems_test.cpp
+new file mode 100644
+index 0000000..e0b0f1e
+--- /dev/null
++++ b/src/test/rx3stems_test.cpp
+@@ -0,0 +1,74 @@
++#include <gtest/gtest.h>
++
++#include <QDir>
++#include <QFile>
++#include <QTemporaryDir>
++#include <cmath>
++
++#include "sources/soundsourceproxy.h"
++#include "stems/rx3stemjobs.h"
++#include "stems/rx3stemseparator.h"
++#include "stems/rx3stemwriter.h"
++#include "test/mixxxtest.h"
++#include "track/steminfoimporter.h"
++
++namespace {
++
++class Rx3StemsTest : public MixxxTest {};
++
++std::vector<float> tone(double frequency, int frames) {
++    std::vector<float> samples(static_cast<std::size_t>(frames) * 2);
++    for (int i = 0; i < frames; ++i) {
++        const float value = 0.2f * static_cast<float>(std::sin(2 * 3.14159265358979 * frequency * i / 44100.0));
++        samples[2 * i] = value;
++        samples[2 * i + 1] = value;
++    }
++    return samples;
++}
++
++TEST_F(Rx3StemsTest, SegmentWeightsAreSymmetricTrianglesPeakingAtOne) {
++    const auto weight = rx3::StemSeparator::segmentWeights(10);
++    ASSERT_EQ(10u, weight.size());
++    EXPECT_FLOAT_EQ(1.f, *std::max_element(weight.begin(), weight.end()));
++    for (int i = 0; i < 10; ++i) {
++        EXPECT_FLOAT_EQ(weight[i], weight[9 - i]);
++    }
++    EXPECT_LT(weight[0], weight[4]);
++}
++
++TEST_F(Rx3StemsTest, CachePathIsStableAndAStemFile) {
++    QTemporaryDir dir;
++    const QString audio = dir.filePath("track.mp3");
++    QFile file(audio);
++    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
++    file.write("x");
++    file.close();
++    const QString first = rx3::StemJobs::cachePathFor(dir.path(), audio);
++    EXPECT_EQ(first, rx3::StemJobs::cachePathFor(dir.path(), audio));
++    EXPECT_TRUE(first.endsWith(".stem.mp4"));
++    EXPECT_TRUE(first.contains("/stems/"));
++}
++
++TEST_F(Rx3StemsTest, WrittenStemFileIsReadByMixxxAsFourStems) {
++    QTemporaryDir dir;
++    const QString path = dir.filePath("test.stem.mp4");
++    constexpr int kFrames = 44100 * 2;
++    const auto mix = tone(440, kFrames);
++    const std::array<std::vector<float>, 4> stems{
++            tone(110, kFrames), tone(220, kFrames), tone(330, kFrames), tone(880, kFrames)};
++    QString error;
++    ASSERT_TRUE(rx3::writeStemFile(path, 44100, mix, stems, &error)) << error.toStdString();
++    EXPECT_TRUE(mixxx::StemInfoImporter::hasStemAtom(path));
++    const auto infos = mixxx::StemInfoImporter::importStemInfos(path);
++    ASSERT_EQ(4, infos.size());
++    EXPECT_EQ(QString("Drums"), infos[0].getLabel());
++    EXPECT_EQ(QString("Vocals"), infos[3].getLabel());
++    // Mixxx's stem source opens it (main mix plus four stems).
++    auto pTrack = Track::newTemporary(mixxx::FileAccess(mixxx::FileInfo(path)));
++    SoundSourceProxy proxy(pTrack);
++    const auto pSource = proxy.openAudioSource();
++    ASSERT_TRUE(pSource);
++    EXPECT_GT(pSource->frameIndexRange().length(), 44100);
++}
++
++} // namespace

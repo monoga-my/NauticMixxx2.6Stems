@@ -12,6 +12,13 @@ Applied in order to Mixxx 2.6 at commit dfec39a (2.6 branch, 26 Nov 2026):
   `NauticMixxx2.6Stems` (own settings folder and library), updater pointed at
   this repository.
 
+- `0003-stems-generator.patch`: prepares stems from any track
+  (`src/stems/`): decode with Mixxx's sound sources, separate with HTDemucs
+  (Mixxx's ONNX export, ONNX Runtime with DirectML on the GPU and a CPU
+  fallback), write an NI `.stem.mp4` (five AAC tracks plus the `stem`
+  manifest) into `<settings>/stems/`. The 304 MB model is downloaded once and
+  checked against its SHA-256.
+
 The original 2.5.6 patch series is kept in `archive-mixxx-2.5.6/`.
 Status: merged and reviewed, not yet compiled. The Windows installer packaging
 still uses NauticMixxx 2.0's folders and must be renamed before installing.

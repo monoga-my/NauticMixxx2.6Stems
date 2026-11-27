@@ -65,9 +65,25 @@ try {
         if (-not (Test-Path (Join-Path $deps 'installed\x64-windows-release\bin\Qt6Core.dll'))) { throw 'Dependencies are incomplete.' }
         Set-Content -LiteralPath (Join-Path $deps '.rx3-extracted') -Value $depsName
     }
+    # ONNX Runtime with DirectML (stem separation on the GPU, CPU fallback).
+    $ortRoot = Join-Path $WorkRoot 'onnxruntime-directml-1.24.4'
+    $ortArchive = Join-Path $WorkRoot 'microsoft.ml.onnxruntime.directml.1.24.4.zip'
+    Get-VerifiedDownload -Url 'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg' -Path $ortArchive `
+        -Sha256 '57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681'
+    if (-not (Test-Path (Join-Path $ortRoot 'runtimes\win-x64\native\onnxruntime.dll'))) {
+        Expand-Archive -LiteralPath $ortArchive -DestinationPath $ortRoot -Force
+    }
+    $dmlRoot = Join-Path $WorkRoot 'directml-1.15.4'
+    $dmlArchive = Join-Path $WorkRoot 'microsoft.ai.directml.1.15.4.zip'
+    Get-VerifiedDownload -Url 'https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg' -Path $dmlArchive `
+        -Sha256 '4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9'
+    $dmlDll = Join-Path $dmlRoot 'bin\x64-win\DirectML.dll'
+    if (-not (Test-Path $dmlDll)) {
+        Expand-Archive -LiteralPath $dmlArchive -DestinationPath $dmlRoot -Force
+    }
     $source = Join-Path $WorkRoot 'mixxx-dfec39a465b43fa80646083086b1f1cf4ed501c3'
     $patches = @(Get-ChildItem (Join-Path $projectRoot 'patches\00[0-9][0-9]-*.patch') | Sort-Object Name)
-    if ($patches.Count -ne 2) { throw 'One of the two NauticMixxx 2.6 patches is missing.' }
+    if ($patches.Count -ne 3) { throw 'One of the three NauticMixxx 2.6 patches is missing.' }
     $patchState = ($patches | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join ','
     if (-not (Test-Path $source)) {
         Invoke-Checked -File tar -Arguments @('-xzf', $sourceArchive, '-C', $WorkRoot)
@@ -106,12 +122,14 @@ try {
         '-DVCPKG_TARGET_TRIPLET=x64-windows-release', '-DQT6=ON', '-DQML=OFF', '-DAU_EFFECTS=OFF',
         '-DBUILD_TESTING=ON', '-DBUILD_BENCH=OFF', '-DOPTIMIZE=portable', '-DDEBUG_ASSERTIONS_FATAL=OFF',
         '-DBULK=ON', '-DFFMPEG=ON', '-DSTEM=ON', '-DHSS1394=ON', '-DLOCALECOMPARE=ON', '-DMAD=ON',
-        '-DMEDIAFOUNDATION=ON', '-DMODPLUG=ON', '-DWAVPACK=ON', '-DDOWNLOAD_MANUAL=OFF')
+        '-DMEDIAFOUNDATION=ON', '-DMODPLUG=ON', '-DWAVPACK=ON', '-DDOWNLOAD_MANUAL=OFF',
+        "-DNAUTIC_ONNXRUNTIME_ROOT=$ortRoot", "-DNAUTIC_DIRECTML_DLL=$dmlDll")
     Invoke-Checked -File cmake -Arguments @('--build', $build, '--target', 'mixxx', 'mixxx-test', 'NauticUpdateHelper', '--parallel', "$Jobs", '--', '-k', '0')
     $env:QT_QPA_PLATFORM = 'offscreen'
     $env:NAUTIC_RX3_STYLESHEET = Join-Path $projectRoot 'skins\XDJ_RX3_Mixxx\style.qss'
     $env:NAUTIC_SKIN_DIR = (Join-Path $projectRoot 'skins\XDJ_RX3_Mixxx').Replace('\', '/')
     $env:PATH = (Join-Path $deps 'installed\x64-windows-release\bin') + ';' + $env:PATH
+    $env:PATH = (Join-Path $ortRoot 'runtimes\win-x64\native') + ';' + (Join-Path $dmlRoot 'bin\x64-win') + ';' + $env:PATH
     $testXml = Join-Path $build 'rx3-tests.xml'
     Push-Location $build
     try {
