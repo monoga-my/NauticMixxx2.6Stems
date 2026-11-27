@@ -82,7 +82,7 @@ index 0b50728..556d702 100644
      EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.9.1", "1.9.1", fixture.publicKey));
      EXPECT_FALSE(nautic::parseUpdateManifest(fixture.envelope(), "1.10.0", "1.9.1", fixture.publicKey));
 diff --git a/src/test/startupupdatechecker_test.cpp b/src/test/startupupdatechecker_test.cpp
-index 44f31c3..8cada78 100644
+index 44f31c3..f893e94 100644
 --- a/src/test/startupupdatechecker_test.cpp
 +++ b/src/test/startupupdatechecker_test.cpp
 @@ -73,7 +73,7 @@ TEST(StartupUpdateCheckerTest, ComparesProductVersionsNumericallyAndPinsDownload
@@ -94,6 +94,15 @@ index 44f31c3..8cada78 100644
              result->downloadPage);
      EXPECT_TRUE(nautic::StartupUpdateChecker::parseRelease(releaseJson("1.7.0"), "1.6.0", ""));
  }
+@@ -128,7 +128,7 @@ TEST(StartupUpdateCheckerTest, AsynchronousRequestRunsOnlyOnceWithoutCredentials
+     checker.check();
+     runEvents(50);
+     EXPECT_EQ(1, server.requests);
+-    EXPECT_TRUE(server.lastRequest.contains("User-Agent: NauticMixxx/1.6.0"));
++    EXPECT_TRUE(server.lastRequest.contains("User-Agent: NauticMixxx2.6Stems/1.6.0"));
+     EXPECT_FALSE(server.lastRequest.toLower().contains("authorization:"));
+ }
+ 
 @@ -215,7 +215,7 @@ class StartupUpdateDialogTest : public MixxxTest {};
  
  TEST_F(StartupUpdateDialogTest, SkipPersistsAcrossProfileRestartAndAllowsNextVersion) {

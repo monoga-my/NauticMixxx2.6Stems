@@ -98,6 +98,19 @@ index bd49e2c..c5df5cf 100644
  bool StemJobs::hasStems(const QString& audioPath) const {
      return QFileInfo::exists(cachePath(audioPath));
  }
+diff --git a/src/test/rx3display_test.cpp b/src/test/rx3display_test.cpp
+index 2c08b98..d9c3ff0 100644
+--- a/src/test/rx3display_test.cpp
++++ b/src/test/rx3display_test.cpp
+@@ -2574,7 +2574,7 @@ TEST_F(Rx3ReferenceScaleTest, MenuHoldOpensUtilityWithoutReleaseOpeningToolsAndR
+         QTest::mouseRelease(button,Qt::LeftButton);EXPECT_TRUE(utility->isVisible());EXPECT_EQ("UTILITY",breadcrumb->text());
+         auto* table=utility->findChild<QTableWidget*>("RX3UtilitySettings");ASSERT_TRUE(table);
+         QStringList categories;for(int i=0;i<table->rowCount();++i) if(table->columnSpan(i,0)==2) categories.push_back(table->item(i,0)->text());
+-        EXPECT_EQ((QStringList{"DECK","MIXER","EFFECTS","BROWSER","RECORDING","DISPLAY","GENERAL"}),categories);
++        EXPECT_EQ((QStringList{"DECK","MIXER","EFFECTS","BROWSER","STEMS","RECORDING","DISPLAY","GENERAL"}),categories);
+         const QMap<QString,QString> actionsByCategory{
+                 {"PLAYBACK OPTIONS","DECK"},{"DECK 1 MEMORY CUES / LOOPS","DECK"},
+                 {"DECK 2 MEMORY CUES / LOOPS","DECK"},{"SHORTCUT / MY SETTINGS","DECK"},
 diff --git a/src/test/rx3stems_test.cpp b/src/test/rx3stems_test.cpp
 index e0b0f1e..f7a6705 100644
 --- a/src/test/rx3stems_test.cpp

@@ -25457,10 +25457,10 @@ index 0000000..d5fcd7f
 +}
 diff --git a/src/test/rx3display_test.cpp b/src/test/rx3display_test.cpp
 new file mode 100644
-index 0000000..0ced567
+index 0000000..2c08b98
 --- /dev/null
 +++ b/src/test/rx3display_test.cpp
-@@ -0,0 +1,2663 @@
+@@ -0,0 +1,2673 @@
 +#include <gtest/gtest.h>
 +#include <QCoreApplication>
 +#include <QtTest>
@@ -26097,7 +26097,11 @@ index 0000000..0ced567
 +            QImage image(100*dpr,100*dpr,QImage::Format_ARGB32_Premultiplied);
 +            image.setDevicePixelRatio(dpr); image.fill(Qt::transparent);
 +            QPainter painter(&image); renderer.draw(&painter,nullptr); painter.end();
-+            EXPECT_EQ(QColor(Qt::white),image.pixelColor(50*dpr,96*dpr));
++            // The white CUE triangle covers the playhead (within a pixel: 2.6
++            // rounds the playhead and mark positions separately).
++            bool whiteTriangle=false;
++            for(int dx:{-1,0,1}) whiteTriangle|=image.pixelColor((50+dx)*dpr,96*dpr)==QColor(Qt::white);
++            EXPECT_TRUE(whiteTriangle);
 +            EXPECT_EQ(QColor(playing ? Qt::white : Qt::red),image.pixelColor(50*dpr,50*dpr));
 +        }
 +    }
@@ -26168,12 +26172,18 @@ index 0000000..0ced567
 +
 +#include "widget/rx3browseraudio.h"
 +TEST_F(Rx3HotcueTest, LosslessMarkerDistinguishesAlacFromAacInTheSameContainer) {
-+    const auto root = getTestDir().filePath("id3-test-data/");
-+    ASSERT_TRUE(QFile::exists(root+"cover-test-itunes-12.7.0-alac.m4a"));
-+    EXPECT_TRUE(rx3::isAlacAudioFile(root+"cover-test-itunes-12.7.0-alac.m4a"));
-+    EXPECT_FALSE(rx3::isAlacAudioFile(root+"cover-test-itunes-12.7.0-aac.m4a"));
-+    EXPECT_FALSE(rx3::isAlacAudioFile(root+"cover-test-ffmpeg-aac.m4a"));
-+    EXPECT_FALSE(rx3::isAlacAudioFile(root+"missing.m4a"));
++    // Mixxx 2.6 names these fixtures with non-ASCII characters; find them by pattern.
++    const QDir root(getTestDir().filePath("id3-test-data"));
++    const auto fixture = [&root](const QString& pattern) {
++        const auto names = root.entryList({pattern}, QDir::Files);
++        return names.isEmpty() ? QString() : root.filePath(names.first());
++    };
++    const QString alac = fixture("cover-test-*itunes-12.7.0-alac.m4a");
++    ASSERT_FALSE(alac.isEmpty());
++    EXPECT_TRUE(rx3::isAlacAudioFile(alac));
++    EXPECT_FALSE(rx3::isAlacAudioFile(fixture("cover-test-*itunes-12.7.0-aac.m4a")));
++    EXPECT_FALSE(rx3::isAlacAudioFile(fixture("cover-test-*ffmpeg-aac.m4a")));
++    EXPECT_FALSE(rx3::isAlacAudioFile(root.filePath("missing.m4a")));
 +}
 +TEST(Rx3BrowserPlayback, PlayReplacesBothNoteAndHAtReferenceAndRetinaSizes) {
 +    for (int dpr : {1,2}) {
