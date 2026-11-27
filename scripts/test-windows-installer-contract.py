@@ -35,8 +35,8 @@ for patch in sorted((ROOT / 'patches').glob('00[0-9][0-9]-*.patch')):
         assert not hits, f'{patch.name}: {target}: Windows macro identifiers {hits}; use explicit names'
 
 script = (ROOT / 'packaging/windows/NauticMixxx.nsi').read_text(encoding='utf-8')
-for required in ('Name "NauticMixxx"', 'RequestExecutionLevel user',
-                 'NauticMixxx.exe', 'Uninstall-NauticMixxx.exe',
+for required in ('Name "NauticMixxx 2.6 Stems"', 'RequestExecutionLevel user',
+                 'NauticMixxx.exe', 'Uninstall-NauticMixxx2.6Stems.exe', 'NauticMixxx2.6Stems\\mixxx.cfg',
                  'WriteRegStr HKCU', 'CreateShortcut', 'Icon "${ICON}"',
                  'File /r "${PAYLOAD}\\runtime\\*"'):
     assert required in script, required
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as directory:
         path.write_bytes(b'fixture')
     (runtime / 'rx3-tests.xml').write_text('<testsuite tests="75" failures="0" errors="0"/>')
     info = {'version': module.VERSION, 'product': 'NauticMixxx', 'platform': 'windows-x64',
-            'baseMixxxVersion': '2.5.6', 'testsPassed': True,
+            'baseMixxxVersion': '2.6-dfec39a', 'testsPassed': True,
             'executableSha256': hashlib.sha256(exe).hexdigest(), 'patches': module.patch_state()}
     (runtime / 'rx3-build.json').write_text(json.dumps(info))
     module.validate_runtime(runtime)

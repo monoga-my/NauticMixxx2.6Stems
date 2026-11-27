@@ -12,13 +12,13 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
-NAME = f'NauticMixxx-{VERSION}-Windows-x64-Setup.exe'
+NAME = f'NauticMixxx2.6Stems-{VERSION}-Windows-x64-Setup.exe'
 
 
 def patch_state():
     patches = sorted((ROOT / 'patches').glob('00[0-9][0-9]-*.patch'))
     if len(patches) != 2:
-        raise ValueError('Expected forty-five NauticMixxx patches')
+        raise ValueError('Expected the two NauticMixxx 2.6 patches')
     return ','.join(digest(p).upper() for p in patches)
 
 
@@ -71,7 +71,7 @@ def validate_runtime(runtime):
             raise ValueError('NauticMixxx.exe must be a Windows x64 executable')
     info = json.loads((runtime / 'rx3-build.json').read_text(encoding='utf-8-sig'))
     if (info.get('version') != VERSION or info.get('platform') != 'windows-x64'
-            or info.get('product') != 'NauticMixxx' or info.get('baseMixxxVersion') != '2.5.6'
+            or info.get('product') != 'NauticMixxx' or info.get('baseMixxxVersion') != '2.6-dfec39a'
             or info.get('testsPassed') is not True or info.get('executableSha256', '').lower() != digest(exe)
             or info.get('patches', '').upper() != patch_state()):
         raise ValueError('Runtime has no matching successful RX3 build/test record')

@@ -1,14 +1,14 @@
 Unicode true
 RequestExecutionLevel user
-Name "NauticMixxx"
+Name "NauticMixxx 2.6 Stems"
 OutFile "${OUTPUT}"
-InstallDir "$LOCALAPPDATA\Programs\NauticMixxx"
-InstallDirRegKey HKCU "Software\NauticMixxx" "InstallDir"
+InstallDir "$LOCALAPPDATA\Programs\NauticMixxx2.6Stems"
+InstallDirRegKey HKCU "Software\NauticMixxx2.6Stems" "InstallDir"
 SetCompressor /SOLID lzma
 Icon "${ICON}"
 UninstallIcon "${ICON}"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "NauticMixxx"
+VIAddVersionKey "ProductName" "NauticMixxx 2.6 Stems"
 VIAddVersionKey "FileDescription" "NauticMixxx Windows installer"
 VIAddVersionKey "CompanyName" "NauticMixxx contributors"
 VIAddVersionKey "FileVersion" "${VERSION}"
@@ -34,15 +34,15 @@ Section "NauticMixxx" MainSection
   File /r "${PAYLOAD}\runtime\*"
   File "${PAYLOAD}\LICENSE"
   File "${PAYLOAD}\THIRD_PARTY_NOTICES.md"
-  SetOutPath "$LOCALAPPDATA\NauticMixxx\skins\XDJ_RX3_Mixxx"
+  SetOutPath "$LOCALAPPDATA\NauticMixxx2.6Stems\skins\XDJ_RX3_Mixxx"
   File /r "${PAYLOAD}\skins\XDJ_RX3_Mixxx\*"
-  SetOutPath "$LOCALAPPDATA\NauticMixxx\controllers"
+  SetOutPath "$LOCALAPPDATA\NauticMixxx2.6Stems\controllers"
   File /r "${PAYLOAD}\controllers\Hercules_DJControl_Inpulse_500_RX3\*"
   File /r "${PAYLOAD}\controllers\Pioneer_DDJ_FLX4_RX3\*"
   File /r "${PAYLOAD}\controllers\Pioneer_DDJ_FLX6_RX3\*"
   File /r "${PAYLOAD}\controllers\Pioneer_Roland_RX3\*"
   File /r "${PAYLOAD}\controllers\Pioneer_XDJ_R1_RX3\*"
-  SetOutPath "$LOCALAPPDATA\NauticMixxx\effects\chains"
+  SetOutPath "$LOCALAPPDATA\NauticMixxx2.6Stems\effects\chains"
   File /r "${PAYLOAD}\effects\chains\*"
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
@@ -54,37 +54,37 @@ Section "NauticMixxx" MainSection
   ClearErrors
   ${GetOptions} $2 "/UPDATE" $3
   IfErrors configure_profile
-  IfFileExists "$LOCALAPPDATA\NauticMixxx\mixxx.cfg" preserve_profile configure_profile
+  IfFileExists "$LOCALAPPDATA\NauticMixxx2.6Stems\mixxx.cfg" preserve_profile configure_profile
   configure_profile:
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\configure-profile.ps1" -Profile "$LOCALAPPDATA\NauticMixxx" -Template "$PLUGINSDIR\profile.cfg"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\configure-profile.ps1" -Profile "$LOCALAPPDATA\NauticMixxx2.6Stems" -Template "$PLUGINSDIR\profile.cfg"'
   Pop $0
   Pop $1
   StrCmp $0 "0" +3 0
-    MessageBox MB_ICONSTOP "NauticMixxx could not configure its Windows profile: $1"
+    MessageBox MB_ICONSTOP "NauticMixxx 2.6 Stems could not configure its Windows profile: $1"
     Abort
   preserve_profile:
   SetOutPath "$INSTDIR"
-  WriteUninstaller "$INSTDIR\Uninstall-NauticMixxx.exe"
-  WriteRegStr HKCU "Software\NauticMixxx" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx" "DisplayName" "NauticMixxx"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx" "Publisher" "NauticMixxx contributors"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx" "DisplayIcon" "$INSTDIR\NauticMixxx.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx" "UninstallString" '"$INSTDIR\Uninstall-NauticMixxx.exe"'
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx" "NoModify" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx" "NoRepair" 1
-  CreateDirectory "$SMPROGRAMS\NauticMixxx"
-  CreateShortcut "$SMPROGRAMS\NauticMixxx\NauticMixxx.lnk" "$INSTDIR\NauticMixxx.exe" '--settings-path "$LOCALAPPDATA\NauticMixxx"' "$INSTDIR\NauticMixxx.exe" 0
-  CreateShortcut "$SMPROGRAMS\NauticMixxx\Uninstall NauticMixxx.lnk" "$INSTDIR\Uninstall-NauticMixxx.exe"
-  CreateShortcut "$DESKTOP\NauticMixxx.lnk" "$INSTDIR\NauticMixxx.exe" '--settings-path "$LOCALAPPDATA\NauticMixxx"' "$INSTDIR\NauticMixxx.exe" 0
+  WriteUninstaller "$INSTDIR\Uninstall-NauticMixxx2.6Stems.exe"
+  WriteRegStr HKCU "Software\NauticMixxx2.6Stems" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems" "DisplayName" "NauticMixxx 2.6 Stems"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems" "Publisher" "NauticMixxx contributors"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems" "DisplayIcon" "$INSTDIR\NauticMixxx.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems" "UninstallString" '"$INSTDIR\Uninstall-NauticMixxx2.6Stems.exe"'
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems" "NoRepair" 1
+  CreateDirectory "$SMPROGRAMS\NauticMixxx 2.6 Stems"
+  CreateShortcut "$SMPROGRAMS\NauticMixxx 2.6 Stems\NauticMixxx 2.6 Stems.lnk" "$INSTDIR\NauticMixxx.exe" '--settings-path "$LOCALAPPDATA\NauticMixxx2.6Stems"' "$INSTDIR\NauticMixxx.exe" 0
+  CreateShortcut "$SMPROGRAMS\NauticMixxx 2.6 Stems\Uninstall NauticMixxx 2.6 Stems.lnk" "$INSTDIR\Uninstall-NauticMixxx2.6Stems.exe"
+  CreateShortcut "$DESKTOP\NauticMixxx 2.6 Stems.lnk" "$INSTDIR\NauticMixxx.exe" '--settings-path "$LOCALAPPDATA\NauticMixxx2.6Stems"' "$INSTDIR\NauticMixxx.exe" 0
 SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
-  Delete "$DESKTOP\NauticMixxx.lnk"
-  RMDir /r "$SMPROGRAMS\NauticMixxx"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx"
-  DeleteRegKey HKCU "Software\NauticMixxx"
+  Delete "$DESKTOP\NauticMixxx 2.6 Stems.lnk"
+  RMDir /r "$SMPROGRAMS\NauticMixxx 2.6 Stems"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NauticMixxx2.6Stems"
+  DeleteRegKey HKCU "Software\NauticMixxx2.6Stems"
   RMDir /r "$INSTDIR"
-  ; Keep the user's music library and settings in LOCALAPPDATA\NauticMixxx.
+  ; Keep the user's music library and settings in LOCALAPPDATA\NauticMixxx2.6Stems.
 SectionEnd
