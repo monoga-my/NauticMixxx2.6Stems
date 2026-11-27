@@ -25457,7 +25457,7 @@ index 0000000..d5fcd7f
 +}
 diff --git a/src/test/rx3display_test.cpp b/src/test/rx3display_test.cpp
 new file mode 100644
-index 0000000..d637125
+index 0000000..0ced567
 --- /dev/null
 +++ b/src/test/rx3display_test.cpp
 @@ -0,0 +1,2663 @@
@@ -26749,7 +26749,7 @@ index 0000000..d637125
 +        Rx3BrowserTestAccess::moveTools(browser,6);
 +        auto* menu=browser.findChild<QPushButton*>("RX3BrowserToolsButton");ASSERT_TRUE(menu);
 +        EXPECT_TRUE(menu->property("encoderFocus").toBool());Rx3BrowserTestAccess::enterTools(browser);
-+        auto* utility=browser.findChild<WRx3Utility*>("RX3Utility");ASSERT_TRUE(utility);EXPECT_TRUE(utility->isVisible());
++        auto* utility=browser.findChild<QWidget*>("RX3Utility");ASSERT_TRUE(utility);EXPECT_TRUE(utility->isVisible());
 +        Rx3BrowserTestAccess::moveTools(browser,100);Rx3BrowserTestAccess::enterTools(browser);
 +        EXPECT_FALSE(utility->isVisible());EXPECT_EQ("SOURCE",browser.findChild<QPushButton*>("RX3BrowserBreadcrumb")->text());
 +    }
@@ -28016,7 +28016,7 @@ index 0000000..d637125
 +        auto* breadcrumb=browser.findChild<QPushButton*>("RX3BrowserBreadcrumb");ASSERT_TRUE(breadcrumb);
 +        EXPECT_EQ("SOURCE",breadcrumb->text());
 +        button->click();EXPECT_EQ("UTILITY",breadcrumb->text());
-+        auto* utility=browser.findChild<WRx3Utility*>("RX3Utility");ASSERT_TRUE(utility);EXPECT_TRUE(utility->isVisible());
++        auto* utility=browser.findChild<QWidget*>("RX3Utility");ASSERT_TRUE(utility);EXPECT_TRUE(utility->isVisible());
 +        EXPECT_TRUE(button->property("active").toBool());
 +        EXPECT_FALSE(browser.findChild<QPushButton*>("RX3SourceButton")->property("active").toBool());
 +        Rx3BrowserTestAccess::backTools(browser);
