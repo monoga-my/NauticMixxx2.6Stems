@@ -100,8 +100,19 @@ PioneerXDJR1.init = function(_id, _debugging) {
     engine.softTakeover("[Channel2]", "rate", true);
     engine.softTakeover("[Master]", "crossfader", true);
     engine.softTakeover("[Master]", "volume", true);
-    engine.softTakeover("[QuickEffectRack1_[Channel1]]", "super1", true);
-    engine.softTakeover("[QuickEffectRack1_[Channel2]]", "super1", true);
+    // Keep EQ, Stem, Sound Color FX and Beat FX level knobs immediate (no
+    // soft-takeover "catching" when switching modes or adjusting wet/dry).
+    for (var d = 1; d <= 2; d++) {
+        var ch = "[Channel" + d + "]";
+        engine.softTakeover("[QuickEffectRack1_" + ch + "]", "super1", false);
+        var eq = "[EqualizerRack1_" + ch + "_Effect1]";
+        engine.softTakeover(eq, "parameter1", false);
+        engine.softTakeover(eq, "parameter2", false);
+        engine.softTakeover(eq, "parameter3", false);
+        for (var s = 1; s <= 4; s++) {
+            engine.softTakeover(PioneerXDJR1.stemGroup(ch, s), "volume", false);
+        }
+    }
 
     PioneerXDJR1.soundColorFxSelected = 0;
     PioneerXDJR1.setSoundColorFxEnabled(false);
@@ -644,6 +655,11 @@ PioneerXDJR1.prepareFxUnit = function(deck) {
     engine.setValue(unit, "group_[Channel" + deck + "]_enable", 1);
     engine.setValue(unit, "group_[Channel" + (3 - deck) + "]_enable", 0);
     engine.setValue(unit, "enabled", 1);
+    engine.softTakeover(unit, "rx3_sidechain_depth", false);
+    engine.softTakeover(unit, "rx3_sidechain_beats", false);
+    for (var slot = 1; slot <= 3; slot++) {
+        engine.softTakeover(PioneerXDJR1.fxSlot(deck, slot), "meta", false);
+    }
     PioneerXDJR1.unitReady[deck] = true;
 };
 
@@ -752,6 +768,8 @@ PioneerXDJR1.applyFxBeat = function(deck, index) {
         return;
     }
     if (fx.sidechain) {
+        engine.setValue(PioneerXDJR1.fxUnit(deck), "rx3_sidechain_beats",
+            PioneerXDJR1.clamp(beats, 1 / 16, 16));
         return;
     }
     var group = PioneerXDJR1.fxSlot(deck, fx.slot);
@@ -811,6 +829,7 @@ PioneerXDJR1.beatFxButton = function(channel, control, value, status) {
                 engine.setValue(unit, "rx3_sidechain_depth", PioneerXDJR1.levelKnob[deck]);
                 PioneerXDJR1.fxLevelSet[deck][index] = true;
             }
+            PioneerXDJR1.applyFxBeat(deck, index);
             engine.setValue(unit, "rx3_sidechain_enabled", 1);
         } else {
             var group = PioneerXDJR1.fxSlot(deck, fx.slot);
@@ -1105,11 +1124,11 @@ PioneerXDJR1.toggleEqStemMode = function(channel, control, value, status, group)
     }
     PioneerXDJR1.eqStemMode[deck] = !PioneerXDJR1.eqStemMode[deck];
     var eqGroup = "[EqualizerRack1_" + group + "_Effect1]";
-    engine.softTakeover(eqGroup, "parameter1", true);
-    engine.softTakeover(eqGroup, "parameter2", true);
-    engine.softTakeover(eqGroup, "parameter3", true);
+    engine.softTakeover(eqGroup, "parameter1", false);
+    engine.softTakeover(eqGroup, "parameter2", false);
+    engine.softTakeover(eqGroup, "parameter3", false);
     for (var stem = 1; stem <= 4; stem++) {
-        engine.softTakeover(PioneerXDJR1.stemGroup(group, stem), "volume", true);
+        engine.softTakeover(PioneerXDJR1.stemGroup(group, stem), "volume", false);
     }
     PioneerXDJR1.skinReady = true;
     PioneerXDJR1.skinSet("xdj_eq_stems" + deck, PioneerXDJR1.eqStemMode[deck] ? 1 : 0);
@@ -1125,13 +1144,16 @@ PioneerXDJR1.eqKnob = function(channel, control, value, status, group) {
     var isHi = control === 0x07 || control === 0x08;
     var isMid = control === 0x0B || control === 0x0C;
     if (PioneerXDJR1.eqStemMode[deck]) {
+        // Center detent (12 o'clock / MIDI 64 = "0" on the EQ knob) is unity (1.0)
+        // for stems; turning left fades smoothly to silence, turning right holds unity.
+        var stemLevel = Math.min(1, value / 64);
         if (isHi) {
-            engine.setParameter(PioneerXDJR1.stemGroup(group, 4), "volume", normalized); // Vocals
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 4), "volume", stemLevel); // Vocals
         } else if (isMid) {
-            engine.setParameter(PioneerXDJR1.stemGroup(group, 3), "volume", normalized); // Instruments
-            engine.setParameter(PioneerXDJR1.stemGroup(group, 2), "volume", normalized); // Bass
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 3), "volume", stemLevel); // Instruments
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 2), "volume", stemLevel); // Bass
         } else {
-            engine.setParameter(PioneerXDJR1.stemGroup(group, 1), "volume", normalized); // Drums
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 1), "volume", stemLevel); // Drums
         }
         return;
     }

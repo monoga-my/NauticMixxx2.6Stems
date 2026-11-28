@@ -23,10 +23,10 @@ index dd436cc..bc9778d 100644
      if (!m_pAudioSource)
  #endif
 diff --git a/src/engine/effects/engineeffectchain.cpp b/src/engine/effects/engineeffectchain.cpp
-index f517e17..f1d9f34 100644
+index f517e17..3ab0512 100644
 --- a/src/engine/effects/engineeffectchain.cpp
 +++ b/src/engine/effects/engineeffectchain.cpp
-@@ -17,10 +17,20 @@ EngineEffectChain::EngineEffectChain(const QString& group,
+@@ -17,10 +17,22 @@ EngineEffectChain::EngineEffectChain(const QString& group,
            m_buffer1(kMaxEngineSamples),
            m_buffer2(kMaxEngineSamples),
            m_rx3Lows(kMaxEngineSamples),
@@ -40,6 +40,8 @@ index f517e17..f1d9f34 100644
 +                ConfigKey(group, "rx3_sidechain_enabled"), true, false, false, 0);
 +        m_rx3SidechainDepth = std::make_unique<ControlObject>(
 +                ConfigKey(group, "rx3_sidechain_depth"), true, false, false, 0.5);
++        m_rx3SidechainBeats = std::make_unique<ControlObject>(
++                ConfigKey(group, "rx3_sidechain_beats"), true, false, false, 0.25);
 +        if (group == "[EffectRack1_EffectUnit3]") {
 +            m_rx3SidechainSourceDeck = 1; // Deck 1 ducks to Deck 2's bass
 +        } else if (group == "[EffectRack1_EffectUnit4]") {
@@ -48,7 +50,7 @@ index f517e17..f1d9f34 100644
      }
      if (group == "[EffectRack1_EffectUnit1]") {
          m_rx3BpmDisplay=std::make_unique<ControlObject>(ConfigKey("[RX3BeatFx]","bpm"),true,false,false,0);
-@@ -65,8 +75,77 @@ void rx3SplitLows(CSAMPLE* state, const CSAMPLE* pIn, CSAMPLE* pLows,
+@@ -65,8 +77,79 @@ void rx3SplitLows(CSAMPLE* state, const CSAMPLE* pIn, CSAMPLE* pLows,
          }
      }
  }
@@ -66,10 +68,12 @@ index f517e17..f1d9f34 100644
 +        CSAMPLE* pOut,
 +        std::size_t numSamples,
 +        double sampleRate,
-+        CSAMPLE depth) {
++        CSAMPLE depth,
++        double releaseSec) {
 +    const double sr = std::max(1.0, sampleRate);
 +    const CSAMPLE attack = static_cast<CSAMPLE>(std::exp(-1.0 / (0.003 * sr)));
-+    const CSAMPLE release = static_cast<CSAMPLE>(std::exp(-1.0 / (0.120 * sr)));
++    const CSAMPLE release = static_cast<CSAMPLE>(
++            std::exp(-1.0 / (std::clamp(releaseSec, 0.015, 4.0) * sr)));
 +    const std::size_t numFrames = numSamples / 2;
 +    const std::size_t srcFrames = (sourceDeck >= 0 && sourceDeck < 2) ? g_rx3BassFrames[sourceDeck] : 0;
 +    const CSAMPLE* pBass = (sourceDeck >= 0 && sourceDeck < 2) ? g_rx3BassMono[sourceDeck] : nullptr;
@@ -126,7 +130,7 @@ index f517e17..f1d9f34 100644
  bool EngineEffectChain::addEffect(EngineEffect* pEffect, int iIndex) {
      if (iIndex < 0) {
          if (kEffectDebugOutput) {
-@@ -285,6 +364,22 @@ bool EngineEffectChain::process(const ChannelHandle& inputHandle,
+@@ -285,6 +368,29 @@ bool EngineEffectChain::process(const ChannelHandle& inputHandle,
                      m_rx3Highs.data(), numSamples, sampleRate.toDouble());
              pIntermediateInput = m_rx3Highs.data();
          }
@@ -134,13 +138,20 @@ index f517e17..f1d9f34 100644
 +                m_rx3SidechainSourceDeck >= 0) {
 +            const CSAMPLE depth = static_cast<CSAMPLE>(std::clamp(
 +                    m_rx3SidechainDepth ? m_rx3SidechainDepth->get() : 0.5, 0.0, 1.0));
++            const double beats = std::clamp(
++                    m_rx3SidechainBeats ? m_rx3SidechainBeats->get() : 0.25, 0.0625, 16.0);
++            const double beatSec = effectFeatures.beat_length.has_value()
++                    ? std::clamp(effectFeatures.beat_length->seconds, 0.2, 2.0)
++                    : 0.5;
++            const double releaseSec = std::clamp(beats * beatSec * 0.85, 0.020, 4.0);
 +            rx3ApplySidechain(m_rx3SidechainSourceDeck,
 +                    channelStatus.rx3SidechainEnv,
 +                    pIntermediateInput,
 +                    m_rx3SidechainBuf.data(),
 +                    numSamples,
 +                    sampleRate.toDouble(),
-+                    depth);
++                    depth,
++                    releaseSec);
 +            pIntermediateInput = m_rx3SidechainBuf.data();
 +            processingOccured = true;
 +        } else {
@@ -150,7 +161,7 @@ index f517e17..f1d9f34 100644
          SINT effectChainGroupDelayFrames = 0;
          bool firstAddDryToWetEffectProcessed = false;
 diff --git a/src/engine/effects/engineeffectchain.h b/src/engine/effects/engineeffectchain.h
-index 0c88ea2..06b3f48 100644
+index 0c88ea2..184437a 100644
 --- a/src/engine/effects/engineeffectchain.h
 +++ b/src/engine/effects/engineeffectchain.h
 @@ -47,6 +47,14 @@ class EngineEffectChain final : public EffectsRequestHandler {
@@ -176,14 +187,15 @@ index 0c88ea2..06b3f48 100644
          CSAMPLE oldMixKnob;
          EffectEnableState enableState;
      };
-@@ -78,8 +87,14 @@ class EngineEffectChain final : public EffectsRequestHandler {
+@@ -78,8 +87,15 @@ class EngineEffectChain final : public EffectsRequestHandler {
      // [EffectRack1_EffectUnitN],rx3_keep_lows: effects process only the mids
      // and highs; the lows below about 250 Hz pass through dry.
      std::unique_ptr<ControlObject> m_rx3KeepLows;
-+    // [EffectRack1_EffectUnit3/4],rx3_sidechain_enabled / rx3_sidechain_depth:
++    // [EffectRack1_EffectUnit3/4],rx3_sidechain_enabled / rx3_sidechain_depth / rx3_sidechain_beats:
 +    // ducks this deck to the opposite deck's bass before other Beat FX (e.g. Echo).
 +    std::unique_ptr<ControlObject> m_rx3SidechainEnabled;
 +    std::unique_ptr<ControlObject> m_rx3SidechainDepth;
++    std::unique_ptr<ControlObject> m_rx3SidechainBeats;
 +    int m_rx3SidechainSourceDeck = -1;
      mixxx::SampleBuffer m_rx3Lows;
      mixxx::SampleBuffer m_rx3Highs;
@@ -333,20 +345,21 @@ index d920697..258c0b0 100644
      }
      checkConfig();
 diff --git a/src/stems/rx3stemjobs.cpp b/src/stems/rx3stemjobs.cpp
-index c5df5cf..81178e0 100644
+index c5df5cf..de2fdf9 100644
 --- a/src/stems/rx3stemjobs.cpp
 +++ b/src/stems/rx3stemjobs.cpp
-@@ -6,6 +6,9 @@
+@@ -6,6 +6,10 @@
  #include <QFileInfo>
  #include <QNetworkAccessManager>
  #include <QNetworkReply>
 +#include <QRegularExpression>
 +#include <QStorageInfo>
++#include <QThread>
 +#include <QUuid>
  #include <QtConcurrentRun>
  #include <QtDebug>
  #include <cmath>
-@@ -143,7 +146,15 @@ StemJobs::~StemJobs() {
+@@ -143,7 +147,15 @@ StemJobs::~StemJobs() {
      m_watcher.waitForFinished();
  }
  
@@ -363,7 +376,7 @@ index c5df5cf..81178e0 100644
      const QFileInfo info(audioPath);
      const QString identity = info.absoluteFilePath() + QLatin1Char('|') +
              QString::number(info.size()) + QLatin1Char('|') +
-@@ -153,6 +164,67 @@ QString StemJobs::cachePathFor(const QString& dataDirectory, const QString& audi
+@@ -153,6 +165,67 @@ QString StemJobs::cachePathFor(const QString& dataDirectory, const QString& audi
      return QDir(dataDirectory).filePath(QStringLiteral("stems/") + key + QStringLiteral(".stem.mp4"));
  }
  
@@ -431,7 +444,7 @@ index c5df5cf..81178e0 100644
  StemJobs* StemJobs::instance() {
      return runningInstance();
  }
-@@ -166,8 +238,12 @@ QString StemJobs::preparedStemFile(const QString& audioPath) {
+@@ -166,8 +239,12 @@ QString StemJobs::preparedStemFile(const QString& audioPath) {
              audioPath.endsWith(QStringLiteral(".stem.mp4"), Qt::CaseInsensitive)) {
          return {};
      }
@@ -446,7 +459,7 @@ index c5df5cf..81178e0 100644
  }
  
  QString StemJobs::stemSourcePath(const QString& audioPath) {
-@@ -176,7 +252,8 @@ QString StemJobs::stemSourcePath(const QString& audioPath) {
+@@ -176,7 +253,8 @@ QString StemJobs::stemSourcePath(const QString& audioPath) {
  }
  
  bool StemJobs::hasStems(const QString& audioPath) const {
@@ -456,7 +469,38 @@ index c5df5cf..81178e0 100644
  }
  
  QString StemJobs::modelPath() const {
-@@ -287,7 +364,7 @@ void StemJobs::startNext() {
+@@ -278,22 +356,60 @@ QString StemJobs::currentTrack() const {
+     return m_current;
+ }
+ 
++void StemJobs::setPauseOnPlay(bool enabled) {
++    m_pauseOnPlay = enabled;
++    emit changed();
++    if (!enabled) {
++        startNext();
++    }
++}
++
++void StemJobs::setPlaybackActive(bool playing) {
++    const bool previous = m_playbackActive.exchange(playing);
++    if (previous != playing) {
++        emit changed();
++        if (!playing) {
++            startNext();
++        }
++    }
++}
++
+ void StemJobs::startNext() {
+     if (m_watcher.isRunning() || m_queue.isEmpty() || !modelReady()) {
+         emit changed();
+         return;
+     }
++    if (m_pauseOnPlay.load() && m_playbackActive.load()) {
++        emit changed();
++        return;
++    }
+     m_cancel = false;
      m_current = m_queue.takeFirst();
      m_progress = 0;
      const QString source = m_current;
@@ -464,9 +508,33 @@ index c5df5cf..81178e0 100644
 +    const QString output = cachePath(source, true);
      const QString model = modelPath();
      m_watcher.setFuture(QtConcurrent::run([this, source, output, model] {
-         return prepare(source, output, model, [this](double fraction) {
+-        return prepare(source, output, model, [this](double fraction) {
++        QThread::currentThread()->setPriority(QThread::LowPriority);
++        auto waitIfPlaying = [this]() -> bool {
++            while (m_pauseOnPlay.load() && m_playbackActive.load() && !m_cancel.load()) {
++                if (!m_pausedNow.exchange(true)) {
++                    QMetaObject::invokeMethod(this, &StemJobs::changed, Qt::QueuedConnection);
++                }
++                QThread::msleep(100);
++            }
++            if (m_pausedNow.exchange(false)) {
++                QMetaObject::invokeMethod(this, &StemJobs::changed, Qt::QueuedConnection);
++            }
++            return !m_cancel.load();
++        };
++        if (!waitIfPlaying()) {
++            return QStringLiteral("Cancelled");
++        }
++        return prepare(source, output, model, [this, &waitIfPlaying](double fraction) {
+             m_progress = fraction;
+             QMetaObject::invokeMethod(this, &StemJobs::changed, Qt::QueuedConnection);
+-            return !m_cancel.load();
++            return waitIfPlaying();
+         });
+     }));
+     emit changed();
 diff --git a/src/stems/rx3stemjobs.h b/src/stems/rx3stemjobs.h
-index fe16cff..b4165a7 100644
+index fe16cff..39a758f 100644
 --- a/src/stems/rx3stemjobs.h
 +++ b/src/stems/rx3stemjobs.h
 @@ -34,10 +34,21 @@ class StemJobs : public QObject {
@@ -495,11 +563,43 @@ index fe16cff..b4165a7 100644
      }
      bool hasStems(const QString& audioPath) const;
  
+@@ -71,6 +82,14 @@ class StemJobs : public QObject {
+     bool busy() const {
+         return m_watcher.isRunning();
+     }
++    void setPauseOnPlay(bool enabled);
++    bool pauseOnPlay() const {
++        return m_pauseOnPlay.load();
++    }
++    void setPlaybackActive(bool playing);
++    bool pausedForPlayback() const {
++        return queued() > 0 && m_pauseOnPlay.load() && m_playbackActive.load();
++    }
+     QString lastMessage() const {
+         return m_lastMessage;
+     }
+@@ -97,6 +116,9 @@ class StemJobs : public QObject {
+     QString m_lastMessage;
+     std::atomic<double> m_progress{0};
+     std::atomic<bool> m_cancel{false};
++    std::atomic<bool> m_pauseOnPlay{true};
++    std::atomic<bool> m_playbackActive{false};
++    std::atomic<bool> m_pausedNow{false};
+     QFutureWatcher<QString> m_watcher;
+     QNetworkAccessManager* m_pNetwork = nullptr;
+     QPointer<QNetworkReply> m_pDownload;
 diff --git a/src/stems/rx3stemseparator.cpp b/src/stems/rx3stemseparator.cpp
-index 695f967..b057baa 100644
+index 695f967..29877b1 100644
 --- a/src/stems/rx3stemseparator.cpp
 +++ b/src/stems/rx3stemseparator.cpp
-@@ -50,46 +50,55 @@ struct StemSeparator::Impl {
+@@ -1,5 +1,6 @@
+ #include "stems/rx3stemseparator.h"
+ 
++#include <QThread>
+ #include <QtDebug>
+ #include <algorithm>
+ #include <cmath>
+@@ -50,46 +51,57 @@ struct StemSeparator::Impl {
      std::unique_ptr<Ort::Session> session;
      std::string inputName;
      std::string outputName;
@@ -524,6 +624,8 @@ index 695f967..b057baa 100644
 +#endif
 +        } else {
 +            options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
++            // Leave CPU headroom for the real-time audio and UI threads.
++            options.SetIntraOpNumThreads(std::max(1, QThread::idealThreadCount() / 2));
 +        }
 +        session = std::make_unique<Ort::Session>(env, modelPath.c_str(), options);
 +        Ort::AllocatorWithDefaultOptions allocator;
@@ -578,7 +680,7 @@ index 695f967..b057baa 100644
          const auto shape = m_impl->session->GetOutputTypeInfo(0)
                                     .GetTensorTypeAndShapeInfo()
                                     .GetShape();
-@@ -172,12 +181,31 @@ bool StemSeparator::separate(const std::vector<float>& interleavedMix,
+@@ -172,12 +184,31 @@ bool StemSeparator::separate(const std::vector<float>& interleavedMix,
                      input.size(),
                      inputShape.data(),
                      inputShape.size());
@@ -616,6 +718,25 @@ index 695f967..b057baa 100644
              const float* result = outputs[0].GetTensorData<float>();
              for (int source = 0; source < kSources; ++source) {
                  for (int channel = 0; channel < 2; ++channel) {
+diff --git a/src/stems/rx3stemwriter.cpp b/src/stems/rx3stemwriter.cpp
+index 13c6272..2d6c4e9 100644
+--- a/src/stems/rx3stemwriter.cpp
++++ b/src/stems/rx3stemwriter.cpp
+@@ -25,10 +25,10 @@ const std::array<QString, 4>& StemNames::names() {
+ }
+ 
+ const std::array<QString, 4>& StemNames::colors() {
+-    // NauticMixxx Aero palette.
+-    static const std::array<QString, 4> kColors{QStringLiteral("#6FD6FF"),
+-            QStringLiteral("#4A96FF"),
+-            QStringLiteral("#C3A8FF"),
++    // NauticMixxx Aero stem palette: Drums blue, Bass pale blue, Instruments white, Vocals pink.
++    static const std::array<QString, 4> kColors{QStringLiteral("#4A96FF"),
++            QStringLiteral("#A8DCFF"),
++            QStringLiteral("#FFFFFF"),
+             QStringLiteral("#FF8AC8")};
+     return kColors;
+ }
 diff --git a/src/test/rx3display_test.cpp b/src/test/rx3display_test.cpp
 index b0f1b5b..7c16fd0 100644
 --- a/src/test/rx3display_test.cpp
@@ -680,6 +801,97 @@ index 0d4fa4c..d579112 100644
      void updateStreamInfoFromSource(
              mixxx::audio::StreamInfo&& streamInfo,
              double importedSourceTimingOffsetMillis = 0.0);
+diff --git a/src/waveform/renderers/allshader/waveformrendererstem.cpp b/src/waveform/renderers/allshader/waveformrendererstem.cpp
+index 2e67bf6..e66ddeb 100644
+--- a/src/waveform/renderers/allshader/waveformrendererstem.cpp
++++ b/src/waveform/renderers/allshader/waveformrendererstem.cpp
+@@ -195,17 +195,61 @@ bool WaveformRendererStem::preprocessInner() {
+ 
+     const double maxSamplingRange = visualIncrementPerStrip / 2.0;
+ 
++    // NauticMixxx Aero stem palette: Drums blue, Bass pale blue, Instruments white, Vocals pink.
++    static const QColor kRx3StemColors[4] = {
++            QColor(QStringLiteral("#4A96FF")),
++            QColor(QStringLiteral("#A8DCFF")),
++            QColor(QStringLiteral("#FFFFFF")),
++            QColor(QStringLiteral("#FF8AC8")),
++    };
++    static const QColor kMutedStemGrey(QStringLiteral("#6E7480"));
++
++    bool stemMuted[mixxx::kMaxSupportedStems] = {};
++    float stemVolume[mixxx::kMaxSupportedStems] = {};
++    QVector<int> drawOrder;
++    drawOrder.reserve(m_stackOrder.size());
++    for (int stemIdx : std::as_const(m_stackOrder)) {
++        if (stemIdx < 0 || stemIdx >= stemInfo.size() || stemIdx >= mixxx::kMaxSupportedStems) {
++            continue;
++        }
++        const float vol = m_pStemGain.empty()
++                ? 1.f
++                : static_cast<float>(m_pStemGain[stemIdx]->get());
++        stemVolume[stemIdx] = vol;
++        const bool muted = selectedStems
++                ? !(selectedStems & (1u << stemIdx))
++                : ((!m_pStemMute.empty() && m_pStemMute[stemIdx]->toBool()) || vol <= 0.01f);
++        stemMuted[stemIdx] = muted;
++        if (muted) {
++            drawOrder.append(stemIdx);
++        }
++    }
++    for (int stemIdx : std::as_const(m_stackOrder)) {
++        if (stemIdx < 0 || stemIdx >= stemInfo.size() || stemIdx >= mixxx::kMaxSupportedStems) {
++            continue;
++        }
++        if (!stemMuted[stemIdx]) {
++            drawOrder.append(stemIdx);
++        }
++    }
++
+     for (int visualIdx = 0; visualIdx < stripLength; visualIdx++) {
+         int stemLayer = 0;
+-        for (int stemIdx : std::as_const(m_stackOrder)) {
++        for (int stemIdx : std::as_const(drawOrder)) {
++            const bool isMuted = stemMuted[stemIdx];
++            const QColor baseColor = (stemIdx >= 0 && stemIdx < 4)
++                    ? kRx3StemColors[stemIdx]
++                    : stemInfo[stemIdx].getColor();
++            const QColor stemColor = isMuted ? kMutedStemGrey : baseColor;
+             // Stem is drawn twice with different opacity level, this allow to
+             // see the maximum signal by transparency
+             for (int layerIdx = 0; layerIdx < 2; layerIdx++) {
+-                QColor stemColor = stemInfo[stemIdx].getColor();
+                 float color_r = stemColor.redF(),
+                       color_g = stemColor.greenF(),
+                       color_b = stemColor.blueF(),
+-                      color_a = stemColor.alphaF() * (layerIdx ? m_opacity : m_outlineOpacity);
++                      color_a = stemColor.alphaF() *
++                              (isMuted ? (layerIdx ? 0.0f : 0.28f)
++                                       : (layerIdx ? m_opacity : m_outlineOpacity));
+                 const int visualFrameStart = std::lround(xVisualFrame - maxSamplingRange);
+                 const int visualFrameStop = std::lround(xVisualFrame + maxSamplingRange);
+ 
+@@ -232,17 +276,10 @@ bool WaveformRendererStem::preprocessInner() {
+ 
+                 // Apply the gains
+                 if (layerIdx) {
+-                    if (selectedStems) {
+-                        max *= !(selectedStems & 1 << stemIdx)
+-                                ? 0.f
+-                                : 1.f;
+-                    } else if (!m_pStemMute.empty() && m_pStemMute[stemIdx]->toBool()) {
+-                        max = 0;
+-                    } else {
+-                        float volume = m_pStemGain.empty()
+-                                ? 1.f
+-                                : static_cast<float>(m_pStemGain[stemIdx]->get());
+-                        max *= volume;
++                    if (isMuted) {
++                        max = 0.f;
++                    } else if (!selectedStems) {
++                        max *= stemVolume[stemIdx];
+                     }
+                 }
+ 
 diff --git a/src/widget/rx3browsernavigation.h b/src/widget/rx3browsernavigation.h
 index 16497c1..b1f5418 100644
 --- a/src/widget/rx3browsernavigation.h
@@ -728,10 +940,18 @@ index 3186e22..f688cc0 100644
          if (m_displayCents) {
              double diff_cents = m_engineKeyDistance.get();
 diff --git a/src/widget/wrx3browser.h b/src/widget/wrx3browser.h
-index 6c3a180..d2a8c4f 100644
+index 6c3a180..923dacf 100644
 --- a/src/widget/wrx3browser.h
 +++ b/src/widget/wrx3browser.h
-@@ -152,10 +152,10 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+@@ -32,6 +32,7 @@
+ #include <memory>
+ #include <vector>
+ #include "control/controlobject.h"
++#include "control/controlproxy.h"
+ #include "library/sidebarmodel.h"
+ #include "widget/wlibrary.h"
+ #include "widget/wlibrarysidebar.h"
+@@ -152,10 +153,10 @@ class WRx3Browser : public QWidget, public WBaseWidget {
          auto* headerLayout=new QVBoxLayout(header);headerLayout->setContentsMargins(0,0,0,0);headerLayout->setSpacing(0);
          auto* h = new QHBoxLayout;h->setContentsMargins(0,0,0,0);h->setSpacing(4);headerLayout->addLayout(h);
          m_source = new QPushButton("SOURCE", header); m_source->setObjectName("RX3SourceButton");
@@ -744,7 +964,7 @@ index 6c3a180..d2a8c4f 100644
              m_headerButtons.push_back(button);connect(button,&QPushButton::clicked,this,std::move(action));return button;
          };
          addHeader("BROWSE","RX3BrowseButton",[this]{browseSelectedSource();});
-@@ -177,7 +177,6 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+@@ -177,7 +178,6 @@ class WRx3Browser : public QWidget, public WBaseWidget {
          connect(menu,&QPushButton::pressed,this,[this]{m_menuHeld=false;m_menuHoldTimer->start();});
          connect(menu,&QPushButton::released,m_menuHoldTimer,&QTimer::stop);
          connect(m_menuHoldTimer,&QTimer::timeout,this,[this]{m_menuHeld=true;showUtility();});
@@ -752,7 +972,7 @@ index 6c3a180..d2a8c4f 100644
          auto* detailRow=new QHBoxLayout;detailRow->setContentsMargins(0,0,0,0);headerLayout->addLayout(detailRow);
          m_sourceLabel=new QLabel(header);m_sourceLabel->setObjectName("RX3BrowserDeviceLabel");m_sourceLabel->hide();detailRow->addWidget(m_sourceLabel);
          m_breadcrumb = new QPushButton("COLLECTION", header);m_breadcrumb->setObjectName("RX3BrowserBreadcrumb");
-@@ -185,7 +184,7 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+@@ -185,13 +185,23 @@ class WRx3Browser : public QWidget, public WBaseWidget {
          connect(m_breadcrumb,&QPushButton::clicked,this,[this]{back();updateNavigationHighlight();});
          m_search = new QLineEdit(header); m_search->setPlaceholderText("SEARCH"); m_search->hide(); detailRow->addWidget(m_search,1);
          m_searchCount=new QLabel("0",header);m_searchCount->setObjectName("RX3SearchCount");m_searchCount->hide();detailRow->addWidget(m_searchCount);
@@ -761,7 +981,23 @@ index 6c3a180..d2a8c4f 100644
  #ifdef __STEM__
          // Stem preparation queue: a status pill in the header while it runs.
          m_stemStatus=new QLabel(header);m_stemStatus->setObjectName("RX3StemStatus");
-@@ -451,8 +450,10 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+         m_stemStatus->hide();h->addWidget(m_stemStatus);
+         if(m_config) {
+             m_stems=new rx3::StemJobs(m_config->getSettingsPath(),this);
++            m_stems->setPauseOnPlay(m_config->getValue(ConfigKey("[RX3Settings]","stems_pause_on_play"),true));
++            m_stemPlay1=new ControlProxy(QStringLiteral("[Channel1]"),QStringLiteral("play"),this,ControlFlag::NoAssertIfMissing);
++            m_stemPlay2=new ControlProxy(QStringLiteral("[Channel2]"),QStringLiteral("play"),this,ControlFlag::NoAssertIfMissing);
++            const auto updateStemPlay=[this](double){
++                if(m_stems) m_stems->setPlaybackActive(
++                        (m_stemPlay1 && m_stemPlay1->toBool()) || (m_stemPlay2 && m_stemPlay2->toBool()));
++            };
++            m_stemPlay1->connectValueChanged(this,updateStemPlay);
++            m_stemPlay2->connectValueChanged(this,updateStemPlay);
++            updateStemPlay(0);
+             connect(m_stems,&rx3::StemJobs::changed,this,[this]{updateStemStatus();});
+             connect(m_stems,&rx3::StemJobs::modelChanged,this,[this]{updateStemStatus();});
+             connect(m_stems,&rx3::StemJobs::trackFinished,this,[this]{
+@@ -451,8 +461,10 @@ class WRx3Browser : public QWidget, public WBaseWidget {
          m_categories->setFixedWidth(qRound(128*scale));
          m_searchRail->setFixedWidth(qRound(128*scale));m_searchRail->item(0)->setSizeHint(QSize(qRound(128*scale),qRound(65*scale)));
          m_headerWidget->setFixedHeight(qRound(78*scale));
@@ -774,9 +1010,12 @@ index 6c3a180..d2a8c4f 100644
          m_breadcrumb->setFixedHeight(qRound(32*scale));m_sourceLabel->setFixedHeight(qRound(32*scale));
          m_search->setMaximumWidth(m_selectedCategory=="SEARCH" ? QWIDGETSIZE_MAX : qRound(400*scale));
          m_trackInfo->setFixedWidth(qRound(280*scale));
-@@ -1497,19 +1498,33 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+@@ -1496,20 +1508,38 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+     QStringList m_toolListLocations;
  #ifdef __STEM__
      rx3::StemJobs* m_stems=nullptr;
++    ControlProxy* m_stemPlay1=nullptr;
++    ControlProxy* m_stemPlay2=nullptr;
      QLabel* m_stemStatus=nullptr;
 +    bool m_showingStemTools=false;
    public:
@@ -786,6 +1025,8 @@ index 6c3a180..d2a8c4f 100644
              return QStringLiteral("DOWNLOADING STEM MODEL %1%").arg(qRound(m_stems->modelProgress()*100));
 -        if(m_stems->queued()>0)
 -            return QStringLiteral("STEMS: %1 LEFT · %2%").arg(m_stems->queued()).arg(qRound(m_stems->currentProgress()*100));
++        if(m_stems->pausedForPlayback())
++            return QStringLiteral("STEMS: PAUSED (PLAYING) · %1 LEFT").arg(m_stems->queued());
 +        if(m_stems->queued()>0) {
 +            const QString name=QFileInfo(m_stems->currentTrack()).completeBaseName();
 +            return name.isEmpty()
@@ -811,7 +1052,7 @@ index 6c3a180..d2a8c4f 100644
          if(m_utility && m_utility->isVisible()) m_utility->refresh();
      }
      void prepareStems(const QStringList& locations) {
-@@ -1520,6 +1535,7 @@ class WRx3Browser : public QWidget, public WBaseWidget {
+@@ -1520,6 +1550,7 @@ class WRx3Browser : public QWidget, public WBaseWidget {
          if(!m_stems->modelReady())
              text+=QStringLiteral(" The separation model (%1 MB) is downloaded first, once.")
                      .arg(rx3::StemJobs::kModelBytes/1000000);
@@ -819,3 +1060,62 @@ index 6c3a180..d2a8c4f 100644
          m_tools->message(text);updateStemStatus();
      }
    private:
+diff --git a/src/widget/wrx3browserutility.h b/src/widget/wrx3browserutility.h
+index 1e477f4..68c5f46 100644
+--- a/src/widget/wrx3browserutility.h
++++ b/src/widget/wrx3browserutility.h
+@@ -95,6 +95,24 @@ inline void WRx3Browser::showUtility() {
+             "Tracks are separated one at a time in the background, into vocals, "
+             "instruments, bass and drums. Loading a prepared track plays its stems; "
+             "MODE on the XDJ-R1 switches the pads to STEMS."});
++    if(m_stems) {
++        settings.push_back({"STEMS","PAUSE STEMS WHILE PLAYING",{"ON","OFF"},
++                [this]{return m_stems->pauseOnPlay()?QStringLiteral("ON"):QStringLiteral("OFF");},
++                [this]{return m_stems->pauseOnPlay()?0:1;},
++                [this](int index){
++                    if(index<0 || index>1 || !m_stems) return false;
++                    const bool pause=index==0;
++                    m_stems->setPauseOnPlay(pause);
++                    if(m_config) {
++                        m_config->setValue(ConfigKey("[RX3Settings]","stems_pause_on_play"),pause);
++                        m_config->save();
++                    }
++                    updateStemStatus();
++                    return true;
++                },
++                "Automatically pause background stem separation while a deck is playing, "
++                "and resume when playback stops, to keep audio and the UI smooth."});
++    }
+     action("STEMS","CANCEL STEM QUEUE",[this]{
+         if(m_stems) m_stems->cancelAll();
+         m_tools->message("Stem queue cancelled.");updateStemStatus();});
+diff --git a/src/widget/wtracktableview.cpp b/src/widget/wtracktableview.cpp
+index 40527fb..dd1a931 100644
+--- a/src/widget/wtracktableview.cpp
++++ b/src/widget/wtracktableview.cpp
+@@ -254,8 +254,8 @@ class Rx3TrackDelegate : public QStyledItemDelegate {
+                     p->save();
+                     p->setRenderHint(QPainter::Antialiasing);
+                     if (ready) {
+-                        static const QColor kStemColors[4] = {QColor("#6FD6FF"),
+-                                QColor("#4A96FF"), QColor("#C3A8FF"), QColor("#FF8AC8")};
++                        static const QColor kStemColors[4] = {QColor("#4A96FF"),
++                                QColor("#A8DCFF"), QColor("#FFFFFF"), QColor("#FF8AC8")};
+                         const qreal dot = badge * 0.36;
+                         for (int i = 0; i < 4; ++i) {
+                             const QPointF center(area.left() + badge * (i % 2 ? 0.72 : 0.28),
+@@ -287,8 +287,13 @@ class Rx3TrackDelegate : public QStyledItemDelegate {
+                 r.adjust(qRound(26*unit),0,0,0);
+             }
+             if (field == "key") {
++                // Always display keys in Camelot / alphanumeric notation in BROWSE.
++                const auto parsedKey = KeyUtils::guessKeyFromText(label);
++                if (parsedKey != mixxx::track::io::key::INVALID) {
++                    label = KeyUtils::keyToString(parsedKey, KeyUtils::KeyNotation::Lancelot);
++                }
+                 // Green gel = same key as the master deck, yellow = related key.
+-                const auto match = rx3::keyMatch(masterKey(), KeyUtils::guessKeyFromText(label));
++                const auto match = rx3::keyMatch(masterKey(), parsedKey);
+                 if (match != rx3::KeyMatch::None) {
+                     const bool same = match == rx3::KeyMatch::Same;
+                     const QFontMetrics metrics(font);

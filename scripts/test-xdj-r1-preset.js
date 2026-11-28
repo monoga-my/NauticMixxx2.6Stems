@@ -14,6 +14,7 @@ const sharedFolder = path.join(root, "controllers", "Pioneer_Roland_RX3");
 
 function load() {
     const values = new Map();
+    const softTakeovers = new Map();
     const midiCalls = [];
     const connections = [];
     const scratch = [];
@@ -30,7 +31,7 @@ function load() {
             engine.setValue(group, key, value);
         },
         getValue(group, key) { return values.get(`${group},${key}`) || 0; },
-        softTakeover() {},
+        softTakeover(group, key, enabled) { softTakeovers.set(`${group},${key}`, !!enabled); },
         softTakeoverIgnoreNextValue() {},
         makeConnection(group, key, callback) {
             const connection = {group, key, callback,
@@ -61,7 +62,7 @@ function load() {
     }
     const mapping = vm.runInContext("PioneerXDJR1", sandbox);
     const browser = vm.runInContext("NauticRX3Browser", sandbox);
-    return {mapping, browser, values, midiCalls, scratch, timers};
+    return {mapping, browser, values, softTakeovers, midiCalls, scratch, timers};
 }
 
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-3,
@@ -416,6 +417,8 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
     assert.equal(values.get(`${u4},rx3_sidechain_enabled`), 1);
     mapping.beatFxLevelMsb(0, 0x02, 0x60, 0xB5);
     close(values.get(`${u4},rx3_sidechain_depth`), 0x60 * 128 / 16383);
+    mapping.beatFxBeat(0, 0x00, 40, 0xB5); // 1/2 beat duck release
+    assert.equal(values.get(`${u4},rx3_sidechain_beats`), 0.5);
     assert.equal(values.get(`${s(3, 1)},enabled`), 1, "deck 1 effects untouched");
     // SHIFT + TRANS turns TRANS off; editing moves to the effect still on.
     mapping.beatFxButton(0, 0x62, 0x7F, 0x94);
@@ -495,23 +498,30 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
 
 // EQ knobs / Stem Level mode toggled per channel with SHIFT + HEADPHONES CUE.
 {
-    const {mapping, values} = load();
+    const {mapping, values, softTakeovers} = load();
     mapping.init();
+    assert.equal(softTakeovers.get("[QuickEffectRack1_[Channel1]],super1"), false, "COLOR knob snaps immediately");
+    assert.equal(softTakeovers.get("[EqualizerRack1_[Channel1]_Effect1],parameter3"), false, "EQ knob snaps immediately");
+    assert.equal(softTakeovers.get("[Channel1_Stem4],volume"), false, "Stem knob snaps immediately");
+    assert.equal(softTakeovers.get("[EffectRack1_EffectUnit3],rx3_sidechain_depth"), false, "Sidechain depth snaps immediately");
+    assert.equal(softTakeovers.get("[EffectRack1_EffectUnit3_Effect3],meta"), false, "Beat FX wet/dry snaps immediately");
     // Default: EQ mode.
     mapping.eqKnob(6, 0x07, 64, 0xB6, "[Channel1]");
     close(values.get("[EqualizerRack1_[Channel1]_Effect1],parameter3"), 64 / 127);
     // SHIFT + HEADPHONES CUE on deck 1 switches deck 1 to Stem Level mode only.
     mapping.toggleEqStemMode(6, 0x60, 0x7F, 0x96, "[Channel1]");
+    assert.equal(softTakeovers.get("[Channel1_Stem4],volume"), false, "Stem knob keeps soft takeover off after toggle");
+    assert.equal(softTakeovers.get("[EqualizerRack1_[Channel1]_Effect1],parameter3"), false, "EQ knob keeps soft takeover off after toggle");
     assert.equal(mapping.eqStemMode[1], true);
     assert.equal(mapping.eqStemMode[2], false);
     assert.equal(values.get("[Skin],xdj_eq_stems1"), 1);
-    mapping.eqKnob(6, 0x07, 100, 0xB6, "[Channel1]"); // HI = Vocals (Stem4)
-    mapping.eqKnob(6, 0x0B, 80, 0xB6, "[Channel1]");  // MID = Instruments (Stem3) + Bass (Stem2)
-    mapping.eqKnob(6, 0x0F, 40, 0xB6, "[Channel1]");  // LOW = Drums (Stem1)
-    close(values.get("[Channel1_Stem4],volume"), 100 / 127);
-    close(values.get("[Channel1_Stem3],volume"), 80 / 127);
-    close(values.get("[Channel1_Stem2],volume"), 80 / 127);
-    close(values.get("[Channel1_Stem1],volume"), 40 / 127);
+    mapping.eqKnob(6, 0x07, 64, 0xB6, "[Channel1]");  // HI at 12 o'clock (0) = 1.0 unity
+    mapping.eqKnob(6, 0x0B, 32, 0xB6, "[Channel1]");  // MID halfway left = 0.5
+    mapping.eqKnob(6, 0x0F, 100, 0xB6, "[Channel1]"); // LOW right of 0 = clamped at 1.0 unity
+    close(values.get("[Channel1_Stem4],volume"), 1.0);
+    close(values.get("[Channel1_Stem3],volume"), 0.5);
+    close(values.get("[Channel1_Stem2],volume"), 0.5);
+    close(values.get("[Channel1_Stem1],volume"), 1.0);
     // Deck 2 is still in EQ mode.
     mapping.eqKnob(6, 0x08, 90, 0xB6, "[Channel2]");
     close(values.get("[EqualizerRack1_[Channel2]_Effect1],parameter3"), 90 / 127);
