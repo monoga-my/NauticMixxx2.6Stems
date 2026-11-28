@@ -1,8 +1,8 @@
 diff --git a/src/engine/cachingreader/cachingreaderworker.cpp b/src/engine/cachingreader/cachingreaderworker.cpp
-index dd436cc..ede6d2d 100644
+index dd436cc..bc9778d 100644
 --- a/src/engine/cachingreader/cachingreaderworker.cpp
 +++ b/src/engine/cachingreader/cachingreaderworker.cpp
-@@ -270,6 +270,18 @@ void CachingReaderWorker::loadTrack(const TrackPointer& pTrack) {
+@@ -270,6 +270,19 @@ void CachingReaderWorker::loadTrack(const TrackPointer& pTrack) {
          const auto pStemTrack = Track::newTemporary(
                  mixxx::FileAccess(mixxx::FileInfo(preparedStems)));
          m_pAudioSource = SoundSourceProxy(pStemTrack).openAudioSource(config);
@@ -11,7 +11,8 @@ index dd436cc..ede6d2d 100644
 +            // track so EngineDeck sets stem_count = 4 and deferred Rekordbox
 +            // beats/cues/waveforms finish importing.
 +            pTrack->setProperty("rekordboxTimingOffsetMillis", 0.0);
-+            pTrack->updateStreamInfoFromSource(m_pAudioSource->getStreamInfo(), 0.0);
++            pTrack->updateStreamInfoFromSource(
++                    mixxx::audio::StreamInfo(m_pAudioSource->getStreamInfo()), 0.0);
 +        } else {
 +            kLogger.warning()
 +                    << m_group
@@ -494,6 +495,18 @@ index e80e851..186d4bd 100644
  #endif
      const bool importWaveforms =
              m_pWaveformImporterPending && !m_pWaveformImporterPending->isEmpty();
+diff --git a/src/track/track.h b/src/track/track.h
+index 0d4fa4c..d579112 100644
+--- a/src/track/track.h
++++ b/src/track/track.h
+@@ -634,6 +634,7 @@ class Track : public QObject {
+     ExportTrackMetadataResult exportMetadata(
+             const mixxx::MetadataSource& metadataSource,
+             const SyncTrackMetadataParams& syncParams);
++    friend class CachingReaderWorker;
+     void updateStreamInfoFromSource(
+             mixxx::audio::StreamInfo&& streamInfo,
+             double importedSourceTimingOffsetMillis = 0.0);
 diff --git a/src/widget/rx3browsernavigation.h b/src/widget/rx3browsernavigation.h
 index 16497c1..35ab52c 100644
 --- a/src/widget/rx3browsernavigation.h
