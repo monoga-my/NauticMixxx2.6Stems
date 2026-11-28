@@ -156,6 +156,30 @@ PioneerXDJR1.shutdown = function() {
 PioneerXDJR1.jogTicksPerTurn = 600;
 PioneerXDJR1.vinylMode = {1: true, 2: true};
 PioneerXDJR1.platterTouched = {1: false, 2: false};
+// Keep vinyl scratch active after lifting off the platter top until the
+// spinning wheel stops sending ticks (so backspins play out naturally).
+PioneerXDJR1.scratchActive = {1: false, 2: false};
+PioneerXDJR1.scratchReleaseTimer = {1: 0, 2: 0};
+PioneerXDJR1.scratchReleaseMs = 120;
+
+PioneerXDJR1.clearScratchTimer = function(deck) {
+    if (PioneerXDJR1.scratchReleaseTimer[deck]) {
+        engine.stopTimer(PioneerXDJR1.scratchReleaseTimer[deck]);
+        PioneerXDJR1.scratchReleaseTimer[deck] = 0;
+    }
+};
+
+PioneerXDJR1.scheduleScratchRelease = function(deck) {
+    PioneerXDJR1.clearScratchTimer(deck);
+    PioneerXDJR1.scratchReleaseTimer[deck] = engine.beginTimer(
+        PioneerXDJR1.scratchReleaseMs, function() {
+            PioneerXDJR1.scratchReleaseTimer[deck] = 0;
+            if (!PioneerXDJR1.platterTouched[deck] && PioneerXDJR1.scratchActive[deck]) {
+                PioneerXDJR1.scratchActive[deck] = false;
+                engine.scratchDisable(deck, true);
+            }
+        }, true);
+};
 
 PioneerXDJR1.paintVinyl = function(deck) {
     midi.sendShortMsg(PioneerXDJR1.deckStatus(deck), 0x15,
@@ -168,8 +192,11 @@ PioneerXDJR1.vinylButton = function(channel, control, value, status, group) {
     }
     var deck = PioneerXDJR1.deckNumber(group);
     PioneerXDJR1.vinylMode[deck] = !PioneerXDJR1.vinylMode[deck];
-    if (!PioneerXDJR1.vinylMode[deck] && PioneerXDJR1.platterTouched[deck]) {
+    if (!PioneerXDJR1.vinylMode[deck] &&
+            (PioneerXDJR1.platterTouched[deck] || PioneerXDJR1.scratchActive[deck])) {
+        PioneerXDJR1.clearScratchTimer(deck);
         PioneerXDJR1.platterTouched[deck] = false;
+        PioneerXDJR1.scratchActive[deck] = false;
         engine.scratchDisable(deck);
     }
     PioneerXDJR1.paintVinyl(deck);
@@ -180,30 +207,47 @@ PioneerXDJR1.platterTouch = function(channel, control, value, status, group) {
     var deck = PioneerXDJR1.deckNumber(group);
     var touched = PioneerXDJR1.isPress(value, status);
     if (touched && PioneerXDJR1.vinylMode[deck]) {
+        PioneerXDJR1.clearScratchTimer(deck);
         PioneerXDJR1.platterTouched[deck] = true;
-        engine.scratchEnable(deck, PioneerXDJR1.jogTicksPerTurn, 33 + 1 / 3,
-            1 / 8, (1 / 8) / 32);
+        PioneerXDJR1.scratchActive[deck] = true;
+        if (!engine.isScratching(deck)) {
+            engine.scratchEnable(deck, PioneerXDJR1.jogTicksPerTurn, 33 + 1 / 3,
+                1 / 8, (1 / 8) / 32);
+        }
     } else if (!touched && PioneerXDJR1.platterTouched[deck]) {
         PioneerXDJR1.platterTouched[deck] = false;
-        // Ramp back to normal speed, so a backspin plays out naturally.
-        engine.scratchDisable(deck, true);
+        // Keep scratching while the wheel continues spinning; disable once
+        // ticks stop arriving.
+        PioneerXDJR1.scheduleScratchRelease(deck);
     }
 };
 
-// Platter top turned (CC 0x02): scratch while touched in VINYL mode.
+// Platter top turned (CC 0x02): scratch while touched or coasting in VINYL mode.
 PioneerXDJR1.jogTop = function(channel, control, value, status, group) {
     var deck = PioneerXDJR1.deckNumber(group);
     var delta = value - 0x40;
-    if (PioneerXDJR1.platterTouched[deck] && engine.isScratching(deck)) {
+    if (PioneerXDJR1.scratchActive[deck] && engine.isScratching(deck)) {
         engine.scratchTick(deck, delta);
+        if (!PioneerXDJR1.platterTouched[deck]) {
+            PioneerXDJR1.scheduleScratchRelease(deck);
+        }
     } else {
         engine.setValue(group, "jog", delta / PioneerXDJR1.jog_sensitivity);
     }
 };
 
-// Platter side turned (CC 0x01), and the top in CDJ mode: bend the tempo.
+// Platter side turned (CC 0x01), and the top in CDJ mode: bend the tempo, or
+// keep feeding a coasting vinyl spinback after the hand lifts off the top.
 PioneerXDJR1.jog_wheel = function(channel, control, value, status, group) {
-    engine.setValue(group, "jog", (value - 0x40) / PioneerXDJR1.jog_sensitivity);
+    var deck = PioneerXDJR1.deckNumber(group);
+    var delta = value - 0x40;
+    if (PioneerXDJR1.scratchActive[deck] && !PioneerXDJR1.platterTouched[deck] &&
+            engine.isScratching(deck)) {
+        engine.scratchTick(deck, delta);
+        PioneerXDJR1.scheduleScratchRelease(deck);
+        return;
+    }
+    engine.setValue(group, "jog", delta / PioneerXDJR1.jog_sensitivity);
 };
 
 // ---------------------------------------------------------------------------
@@ -542,7 +586,7 @@ PioneerXDJR1.paintModeLamp = function(deck) {
 // The screen shows both decks' effects in two FX panes ([Skin],xdj_fx_*).
 PioneerXDJR1.beatFx = [
     {name: "TRANS", slot: 1},
-    {name: "FLANGER", slot: 2},
+    {name: "SIDECHAIN", sidechain: true},
     {name: "ECHO", slot: 3},
     {name: "ROLL"},
 ];
@@ -576,6 +620,9 @@ PioneerXDJR1.fxOn = function(deck, index) {
     var fx = PioneerXDJR1.beatFx[index];
     if (fx.name === "ROLL") {
         return PioneerXDJR1.rollOn[deck];
+    }
+    if (fx.sidechain) {
+        return engine.getValue(PioneerXDJR1.fxUnit(deck), "rx3_sidechain_enabled") > 0;
     }
     return engine.getValue(PioneerXDJR1.fxSlot(deck, fx.slot), "enabled") > 0;
 };
@@ -645,6 +692,9 @@ PioneerXDJR1.blinkBeatFx = function() {
 PioneerXDJR1.initBeatFx = function() {
     for (var deck = 1; deck <= 2; deck++) {
         PioneerXDJR1.prepareFxUnit(deck);
+        var unit = PioneerXDJR1.fxUnit(deck);
+        engine.setValue(unit, "rx3_sidechain_enabled", 0);
+        PioneerXDJR1.connect(unit, "rx3_sidechain_enabled", PioneerXDJR1.paintAllBeatFx);
         for (var slot = 1; slot <= 3; slot++) {
             engine.setValue(PioneerXDJR1.fxSlot(deck, slot), "enabled", 0);
             PioneerXDJR1.connect(PioneerXDJR1.fxSlot(deck, slot), "enabled",
@@ -693,11 +743,12 @@ PioneerXDJR1.applyFxBeat = function(deck, index) {
         }
         return;
     }
+    if (fx.sidechain) {
+        return;
+    }
     var group = PioneerXDJR1.fxSlot(deck, fx.slot);
     if (fx.name === "TRANS") {
         engine.setValue(group, "parameter2", PioneerXDJR1.clamp(1 / beats, 1 / 4, 16));
-    } else if (fx.name === "FLANGER") {
-        engine.setValue(group, "parameter1", PioneerXDJR1.clamp(beats, 1 / 4, 32));
     } else {
         engine.setValue(group, "parameter1", PioneerXDJR1.clamp(beats, 1 / 16, 4));
     }
@@ -730,6 +781,8 @@ PioneerXDJR1.beatFxButton = function(channel, control, value, status) {
         if (fx.name === "ROLL") {
             PioneerXDJR1.rollOn[deck] = false;
             PioneerXDJR1.setRoll(deck, 0);
+        } else if (fx.sidechain) {
+            engine.setValue(PioneerXDJR1.fxUnit(deck), "rx3_sidechain_enabled", 0);
         } else {
             engine.setValue(PioneerXDJR1.fxSlot(deck, fx.slot), "enabled", 0);
         }
@@ -743,6 +796,13 @@ PioneerXDJR1.beatFxButton = function(channel, control, value, status) {
                 PioneerXDJR1.rollOn[deck] = true;
                 PioneerXDJR1.setRoll(deck, PioneerXDJR1.rollBeatsFor(deck));
             }
+        } else if (fx.sidechain) {
+            var unit = PioneerXDJR1.fxUnit(deck);
+            if (!PioneerXDJR1.fxLevelSet[deck][index]) {
+                engine.setValue(unit, "rx3_sidechain_depth", PioneerXDJR1.levelKnob[deck]);
+                PioneerXDJR1.fxLevelSet[deck][index] = true;
+            }
+            engine.setValue(unit, "rx3_sidechain_enabled", 1);
         } else {
             var group = PioneerXDJR1.fxSlot(deck, fx.slot);
             if (!PioneerXDJR1.fxLevelSet[deck][index]) {
@@ -786,10 +846,19 @@ PioneerXDJR1.beatFxBeat = function(channel, control, value, status) {
 PioneerXDJR1.applyBeatFxLevel = function(deck, normalized) {
     PioneerXDJR1.levelKnob[deck] = normalized;
     var edit = PioneerXDJR1.fxEdit[deck];
-    if (edit < 0 || !PioneerXDJR1.beatFx[edit].slot) {
+    if (edit < 0) {
         return;
     }
-    engine.setValue(PioneerXDJR1.fxSlot(deck, PioneerXDJR1.beatFx[edit].slot), "meta", normalized);
+    var fx = PioneerXDJR1.beatFx[edit];
+    if (fx.sidechain) {
+        engine.setValue(PioneerXDJR1.fxUnit(deck), "rx3_sidechain_depth", normalized);
+        PioneerXDJR1.fxLevelSet[deck][edit] = true;
+        return;
+    }
+    if (!fx.slot) {
+        return;
+    }
+    engine.setValue(PioneerXDJR1.fxSlot(deck, fx.slot), "meta", normalized);
     PioneerXDJR1.fxLevelSet[deck][edit] = true;
 };
 
@@ -822,6 +891,7 @@ PioneerXDJR1.keepLowsButton = function(channel, control, value, status) {
 PioneerXDJR1.stopBeatFx = function(deck) {
     PioneerXDJR1.rollOn[deck] = false;
     PioneerXDJR1.setRoll(deck, 0);
+    engine.setValue(PioneerXDJR1.fxUnit(deck), "rx3_sidechain_enabled", 0);
     for (var slot = 1; slot <= 3; slot++) {
         engine.setValue(PioneerXDJR1.fxSlot(deck, slot), "enabled", 0);
     }
@@ -1003,6 +1073,57 @@ PioneerXDJR1.toggleHeadphone = function(channel, control, value, status, group) 
     var enabled = !engine.getValue(group, "pfl");
     engine.setValue(group, "pfl", enabled ? 1 : 0);
     midi.sendShortMsg(0x96, control, enabled ? 0x7F : 0x00);
+};
+
+// EQ knobs / Stem Level mode per channel (toggled by SHIFT + HEADPHONES CUE):
+// - EQ mode (default): HI/MID/LOW drive the channel 3-band EQ.
+// - Stem Level mode: HI = Vocals (Stem4), MID = Instruments & Bass (Stem3 + Stem2),
+//   LOW = Drums (Stem1).
+PioneerXDJR1.eqStemMode = {1: false, 2: false};
+
+PioneerXDJR1.toggleEqStemMode = function(channel, control, value, status, group) {
+    if (!PioneerXDJR1.isPress(value, status)) {
+        return;
+    }
+    var deck = PioneerXDJR1.deckNumber(group);
+    if (deck < 1 || deck > 2) {
+        return;
+    }
+    PioneerXDJR1.eqStemMode[deck] = !PioneerXDJR1.eqStemMode[deck];
+    var eqGroup = "[EqualizerRack1_" + group + "_Effect1]";
+    engine.softTakeover(eqGroup, "parameter1", true);
+    engine.softTakeover(eqGroup, "parameter2", true);
+    engine.softTakeover(eqGroup, "parameter3", true);
+    for (var stem = 1; stem <= 4; stem++) {
+        engine.softTakeover(PioneerXDJR1.stemGroup(group, stem), "volume", true);
+    }
+    PioneerXDJR1.skinReady = true;
+    PioneerXDJR1.skinSet("xdj_eq_stems" + deck, PioneerXDJR1.eqStemMode[deck] ? 1 : 0);
+};
+
+PioneerXDJR1.eqKnob = function(channel, control, value, status, group) {
+    var deck = PioneerXDJR1.deckNumber(group);
+    if (deck < 1 || deck > 2) {
+        return;
+    }
+    var normalized = value / 127;
+    // CC 0x07/0x08 = HI, 0x0B/0x0C = MID, 0x0F/0x10 = LOW.
+    var isHi = control === 0x07 || control === 0x08;
+    var isMid = control === 0x0B || control === 0x0C;
+    if (PioneerXDJR1.eqStemMode[deck]) {
+        if (isHi) {
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 4), "volume", normalized); // Vocals
+        } else if (isMid) {
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 3), "volume", normalized); // Instruments
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 2), "volume", normalized); // Bass
+        } else {
+            engine.setParameter(PioneerXDJR1.stemGroup(group, 1), "volume", normalized); // Drums
+        }
+        return;
+    }
+    var eqGroup = "[EqualizerRack1_" + group + "_Effect1]";
+    var param = isHi ? "parameter3" : (isMid ? "parameter2" : "parameter1");
+    engine.setParameter(eqGroup, param, normalized);
 };
 
 // PLAY/PAUSE acts on press. Pressed while CUE is held (cue preview), the

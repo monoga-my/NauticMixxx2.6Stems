@@ -46,13 +46,14 @@ control("[Microphone]", "volume", 0xB6, 0x14, "MIC LEVEL")
 control("[Microphone]", "talkover", 0x96, 0x46, "MIC ON/OFF")
 for deck in (1, 2):
     channel = f"[Channel{deck}]"
-    eq = f"[EqualizerRack1_{channel}_Effect1]"
     control(channel, "pregain", 0xB6, 0x02 + deck, f"TRIM deck {deck}")
-    control(eq, "parameter3", 0xB6, 0x06 + deck, f"EQ HI deck {deck}")
-    control(eq, "parameter2", 0xB6, 0x0A + deck, f"EQ MID deck {deck}")
-    control(eq, "parameter1", 0xB6, 0x0E + deck, f"EQ LOW deck {deck}")
+    script(channel, "eqKnob", 0xB6, 0x06 + deck, f"EQ HI / STEM VOCALS deck {deck}")
+    script(channel, "eqKnob", 0xB6, 0x0A + deck, f"EQ MID / STEM INST+BASS deck {deck}")
+    script(channel, "eqKnob", 0xB6, 0x0E + deck, f"EQ LOW / STEM DRUMS deck {deck}")
     control(channel, "volume", 0xB6, 0x13 if deck == 1 else 0x15, f"Channel fader deck {deck}")
     script(channel, "toggleHeadphone", 0x96, 0x53 + deck, f"HEADPHONES CUE deck {deck}")
+    script(channel, "toggleEqStemMode", 0x96, 0x5F + deck,
+           f"SHIFT + HEADPHONES CUE deck {deck}: toggle EQ / Stem Level knobs")
 
 comment("COLOR knobs (14-bit) drive the selected Sound Color FX")
 for deck in (1, 2):
@@ -83,6 +84,8 @@ for deck in (1, 2):
     control(channel, "back", note, 0x0A, "TRACK SEARCH back")
     script(channel, "Sync", note, 0x58, "SYNC (stays on; lit while on)")
     script(channel, "Master", note, 0x59, "MASTER: make this deck the sync leader")
+    script("[Library]", "matchButton", note, 0x5D,
+           "SHIFT + MASTER in BROWSE: MATCH filter (master deck key, tempo within 16%)")
     script(channel, "MasterTempo", note, 0x1A, "MASTER TEMPO (keylock)")
     script(channel, "quantizeButton", note, 0x56,
            "SHIFT + MASTER TEMPO: quantize on/off (both decks; lamp keeps showing keylock)")
@@ -121,7 +124,7 @@ for deck in (1, 2):
         script(channel, "pad", note, midino, f"SHIFT + HOT CUE {name}: delete")
 
     comment(f"Deck {deck} Beat FX (MIDI channel {deck + 4}, effect unit {deck + 2})")
-    for index, name in enumerate(["TRANS", "FLANGER", "ECHO", "ROLL"]):
+    for index, name in enumerate(["TRANS", "SIDECHAIN", "ECHO", "ROLL"]):
         script(unit, "beatFxButton", fx_note, 0x46 + index, f"FX SELECT {name}")
         script(unit, "beatFxButton", fx_note, 0x62 + index, f"SHIFT + FX SELECT {name}")
     script(unit, "beatFxBeat", fx_cc, 0x00, "BEAT")
@@ -146,8 +149,6 @@ for deck in (1, 2):
             "BACK: browser back one level", SCRIPT)
     control("[Library]", "NauticRX3Browser.view", note, 0x45,
             "SHIFT + BACK: VIEW (PERFORMANCE / BROWSE)", SCRIPT)
-    script("[Library]", "matchButton", note, 0x3E,
-           "TIME in BROWSE: MATCH filter (master deck key, tempo within 16%)")
     control("[Library]", "NauticRX3Browser.source", note, 0x3F,
             "SHIFT + TIME: SOURCE", SCRIPT)
 

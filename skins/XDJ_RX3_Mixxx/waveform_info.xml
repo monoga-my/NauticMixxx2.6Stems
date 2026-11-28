@@ -90,6 +90,10 @@
                   </PushButton>
                 </Children>
               </WidgetGroup>
+              <Label>
+                <ObjectName>XdjFxMidHi</ObjectName><Text>EQ: STEMS</Text><Size>0me,18f</Size>
+                <Connection><ConfigKey>[Skin],xdj_eq_stems<Variable name="channel"/></ConfigKey><BindProperty>visible</BindProperty></Connection>
+              </Label>
               <WidgetGroup>
                 <ObjectName>WaveformInfo_Jump_Container</ObjectName>
                 <Connection><ConfigKey>[Channel<Variable name="channel"/>],loop_enabled</ConfigKey><BindProperty>visible</BindProperty></Connection>

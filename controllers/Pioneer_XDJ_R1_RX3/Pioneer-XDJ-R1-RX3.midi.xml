@@ -86,33 +86,33 @@
                 </options>
             </control>
             <control>
-                <description>EQ HI deck 1</description>
-                <group>[EqualizerRack1_[Channel1]_Effect1]</group>
-                <key>parameter3</key>
+                <description>EQ HI / STEM VOCALS deck 1</description>
+                <group>[Channel1]</group>
+                <key>PioneerXDJR1.eqKnob</key>
                 <status>0xB6</status>
                 <midino>0x07</midino>
                 <options>
-                    <normal/>
+                    <script-binding/>
                 </options>
             </control>
             <control>
-                <description>EQ MID deck 1</description>
-                <group>[EqualizerRack1_[Channel1]_Effect1]</group>
-                <key>parameter2</key>
+                <description>EQ MID / STEM INST+BASS deck 1</description>
+                <group>[Channel1]</group>
+                <key>PioneerXDJR1.eqKnob</key>
                 <status>0xB6</status>
                 <midino>0x0B</midino>
                 <options>
-                    <normal/>
+                    <script-binding/>
                 </options>
             </control>
             <control>
-                <description>EQ LOW deck 1</description>
-                <group>[EqualizerRack1_[Channel1]_Effect1]</group>
-                <key>parameter1</key>
+                <description>EQ LOW / STEM DRUMS deck 1</description>
+                <group>[Channel1]</group>
+                <key>PioneerXDJR1.eqKnob</key>
                 <status>0xB6</status>
                 <midino>0x0F</midino>
                 <options>
-                    <normal/>
+                    <script-binding/>
                 </options>
             </control>
             <control>
@@ -136,6 +136,16 @@
                 </options>
             </control>
             <control>
+                <description>SHIFT + HEADPHONES CUE deck 1: toggle EQ / Stem Level knobs</description>
+                <group>[Channel1]</group>
+                <key>PioneerXDJR1.toggleEqStemMode</key>
+                <status>0x96</status>
+                <midino>0x60</midino>
+                <options>
+                    <script-binding/>
+                </options>
+            </control>
+            <control>
                 <description>TRIM deck 2</description>
                 <group>[Channel2]</group>
                 <key>pregain</key>
@@ -146,33 +156,33 @@
                 </options>
             </control>
             <control>
-                <description>EQ HI deck 2</description>
-                <group>[EqualizerRack1_[Channel2]_Effect1]</group>
-                <key>parameter3</key>
+                <description>EQ HI / STEM VOCALS deck 2</description>
+                <group>[Channel2]</group>
+                <key>PioneerXDJR1.eqKnob</key>
                 <status>0xB6</status>
                 <midino>0x08</midino>
                 <options>
-                    <normal/>
+                    <script-binding/>
                 </options>
             </control>
             <control>
-                <description>EQ MID deck 2</description>
-                <group>[EqualizerRack1_[Channel2]_Effect1]</group>
-                <key>parameter2</key>
+                <description>EQ MID / STEM INST+BASS deck 2</description>
+                <group>[Channel2]</group>
+                <key>PioneerXDJR1.eqKnob</key>
                 <status>0xB6</status>
                 <midino>0x0C</midino>
                 <options>
-                    <normal/>
+                    <script-binding/>
                 </options>
             </control>
             <control>
-                <description>EQ LOW deck 2</description>
-                <group>[EqualizerRack1_[Channel2]_Effect1]</group>
-                <key>parameter1</key>
+                <description>EQ LOW / STEM DRUMS deck 2</description>
+                <group>[Channel2]</group>
+                <key>PioneerXDJR1.eqKnob</key>
                 <status>0xB6</status>
                 <midino>0x10</midino>
                 <options>
-                    <normal/>
+                    <script-binding/>
                 </options>
             </control>
             <control>
@@ -191,6 +201,16 @@
                 <key>PioneerXDJR1.toggleHeadphone</key>
                 <status>0x96</status>
                 <midino>0x55</midino>
+                <options>
+                    <script-binding/>
+                </options>
+            </control>
+            <control>
+                <description>SHIFT + HEADPHONES CUE deck 2: toggle EQ / Stem Level knobs</description>
+                <group>[Channel2]</group>
+                <key>PioneerXDJR1.toggleEqStemMode</key>
+                <status>0x96</status>
+                <midino>0x61</midino>
                 <options>
                     <script-binding/>
                 </options>
@@ -384,6 +404,16 @@
                 <key>PioneerXDJR1.Master</key>
                 <status>0x90</status>
                 <midino>0x59</midino>
+                <options>
+                    <script-binding/>
+                </options>
+            </control>
+            <control>
+                <description>SHIFT + MASTER in BROWSE: MATCH filter (master deck key, tempo within 16%)</description>
+                <group>[Library]</group>
+                <key>PioneerXDJR1.matchButton</key>
+                <status>0x90</status>
+                <midino>0x5D</midino>
                 <options>
                     <script-binding/>
                 </options>
@@ -764,7 +794,7 @@
                 </options>
             </control>
             <control>
-                <description>FX SELECT FLANGER</description>
+                <description>FX SELECT SIDECHAIN</description>
                 <group>[EffectRack1_EffectUnit3]</group>
                 <key>PioneerXDJR1.beatFxButton</key>
                 <status>0x94</status>
@@ -774,7 +804,7 @@
                 </options>
             </control>
             <control>
-                <description>SHIFT + FX SELECT FLANGER</description>
+                <description>SHIFT + FX SELECT SIDECHAIN</description>
                 <group>[EffectRack1_EffectUnit3]</group>
                 <key>PioneerXDJR1.beatFxButton</key>
                 <status>0x94</status>
@@ -955,16 +985,6 @@
                 </options>
             </control>
             <control>
-                <description>TIME in BROWSE: MATCH filter (master deck key, tempo within 16%)</description>
-                <group>[Library]</group>
-                <key>PioneerXDJR1.matchButton</key>
-                <status>0x90</status>
-                <midino>0x3E</midino>
-                <options>
-                    <script-binding/>
-                </options>
-            </control>
-            <control>
                 <description>SHIFT + TIME: SOURCE</description>
                 <group>[Library]</group>
                 <key>NauticRX3Browser.source</key>
@@ -1041,6 +1061,16 @@
                 <key>PioneerXDJR1.Master</key>
                 <status>0x91</status>
                 <midino>0x59</midino>
+                <options>
+                    <script-binding/>
+                </options>
+            </control>
+            <control>
+                <description>SHIFT + MASTER in BROWSE: MATCH filter (master deck key, tempo within 16%)</description>
+                <group>[Library]</group>
+                <key>PioneerXDJR1.matchButton</key>
+                <status>0x91</status>
+                <midino>0x5D</midino>
                 <options>
                     <script-binding/>
                 </options>
@@ -1421,7 +1451,7 @@
                 </options>
             </control>
             <control>
-                <description>FX SELECT FLANGER</description>
+                <description>FX SELECT SIDECHAIN</description>
                 <group>[EffectRack1_EffectUnit4]</group>
                 <key>PioneerXDJR1.beatFxButton</key>
                 <status>0x95</status>
@@ -1431,7 +1461,7 @@
                 </options>
             </control>
             <control>
-                <description>SHIFT + FX SELECT FLANGER</description>
+                <description>SHIFT + FX SELECT SIDECHAIN</description>
                 <group>[EffectRack1_EffectUnit4]</group>
                 <key>PioneerXDJR1.beatFxButton</key>
                 <status>0x95</status>
@@ -1607,16 +1637,6 @@
                 <key>NauticRX3Browser.view</key>
                 <status>0x91</status>
                 <midino>0x45</midino>
-                <options>
-                    <script-binding/>
-                </options>
-            </control>
-            <control>
-                <description>TIME in BROWSE: MATCH filter (master deck key, tempo within 16%)</description>
-                <group>[Library]</group>
-                <key>PioneerXDJR1.matchButton</key>
-                <status>0x91</status>
-                <midino>0x3E</midino>
                 <options>
                     <script-binding/>
                 </options>

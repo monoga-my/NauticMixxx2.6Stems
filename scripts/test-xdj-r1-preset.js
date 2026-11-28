@@ -17,12 +17,17 @@ function load() {
     const midiCalls = [];
     const connections = [];
     const scratch = [];
+    const timers = new Map();
+    let nextTimerId = 1;
     const engine = {
         setValue(group, key, value) {
             values.set(`${group},${key}`, value);
             for (const c of connections) {
                 if (c.group === group && c.key === key) c.callback(value, group, key);
             }
+        },
+        setParameter(group, key, value) {
+            engine.setValue(group, key, value);
         },
         getValue(group, key) { return values.get(`${group},${key}`) || 0; },
         softTakeover() {},
@@ -34,8 +39,12 @@ function load() {
             connections.push(connection);
             return connection;
         },
-        beginTimer() { return 1; },
-        stopTimer() {},
+        beginTimer(_ms, callback, oneShot) {
+            const id = nextTimerId++;
+            timers.set(id, {callback, oneShot});
+            return id;
+        },
+        stopTimer(id) { timers.delete(id); },
         scratchEnable(deck, ...args) { scratch.push(["enable", deck, ...args]); values.set(`scratch${deck}`, 1); },
         scratchDisable(deck, ramp) { scratch.push(["disable", deck, ramp]); values.set(`scratch${deck}`, 0); },
         scratchTick(deck, delta) { scratch.push(["tick", deck, delta]); },
@@ -52,7 +61,7 @@ function load() {
     }
     const mapping = vm.runInContext("PioneerXDJR1", sandbox);
     const browser = vm.runInContext("NauticRX3Browser", sandbox);
-    return {mapping, browser, values, midiCalls, scratch};
+    return {mapping, browser, values, midiCalls, scratch, timers};
 }
 
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-3,
@@ -329,16 +338,25 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
     }
 }
 
-// VINYL: touch the top to scratch; CDJ mode bends with the whole platter.
+// VINYL: touch the top to scratch; releasing keeps scratching while the wheel
+// coasts (backspin momentum) until ticks stop; CDJ mode bends with the whole platter.
 {
-    const {mapping, values, scratch, midiCalls} = load();
+    const {mapping, values, scratch, midiCalls, timers} = load();
     mapping.init();
     mapping.platterTouch(0, 0x36, 0x7F, 0x90, "[Channel1]");
     assert.equal(scratch.at(-1)[0], "enable");
     assert.equal(scratch.at(-1)[2], 600, "600 ticks per turn");
     mapping.jogTop(0, 0x02, 0x3C, 0xB0, "[Channel1]");
     assert.deepEqual(scratch.at(-1), ["tick", 1, -4]);
+    // Lift hand while platter is still spinning back: scratch stays active!
     mapping.platterTouch(0, 0x36, 0x00, 0x90, "[Channel1]");
+    assert.equal(values.get("scratch1"), 1, "coasting backspin keeps scratching");
+    mapping.jog_wheel(0, 0x01, 0x3A, 0xB0, "[Channel1]");
+    assert.deepEqual(scratch.at(-1), ["tick", 1, -6], "coasting outer ticks still scratch");
+    // Once ticks stop arriving, the release timer disables scratching cleanly.
+    const releaseId = mapping.scratchReleaseTimer[1];
+    assert.ok(timers.has(releaseId), "release timer scheduled");
+    timers.get(releaseId).callback();
     assert.deepEqual(scratch.at(-1), ["disable", 1, true]);
     mapping.jog_wheel(0, 0x01, 0x49, 0xB0, "[Channel1]");
     close(values.get("[Channel1],jog"), 1);
@@ -393,9 +411,11 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
     const echo = midiCalls.filter((m) => m[0] === 0x94 && m[1] === 0x48).pop();
     assert.equal(trans[2], 0x00, "edited TRANS flashes");
     assert.equal(echo[2], 0x7F, "ECHO stays lit");
-    // Deck 2 runs its own FLANGER at the same time.
+    // Deck 2 runs its own SIDECHAIN (replaces FLANGER) at the same time.
     mapping.beatFxButton(0, 0x47, 0x7F, 0x95);
-    assert.equal(values.get(`${s(4, 2)},enabled`), 1);
+    assert.equal(values.get(`${u4},rx3_sidechain_enabled`), 1);
+    mapping.beatFxLevelMsb(0, 0x02, 0x60, 0xB5);
+    close(values.get(`${u4},rx3_sidechain_depth`), 0x60 * 128 / 16383);
     assert.equal(values.get(`${s(3, 1)},enabled`), 1, "deck 1 effects untouched");
     // SHIFT + TRANS turns TRANS off; editing moves to the effect still on.
     mapping.beatFxButton(0, 0x62, 0x7F, 0x94);
@@ -459,18 +479,42 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
     assert.equal(values.get("[Channel1],keylock"), 1);
 }
 
-// TIME in BROWSE pulses the MATCH filter.
+// SHIFT + MASTER in BROWSE pulses the MATCH filter (only while BROWSE is open).
 {
     const {mapping, browser, values} = load();
     const seen = [];
     const engineSet = values.set.bind(values);
     values.set = (k, v) => { if (k === "[RX3Browser],match_master") seen.push(v); return engineSet(k, v); };
     browser.isOpen = () => false;
-    mapping.matchButton(0, 0x3E, 0x7F, 0x90);
+    mapping.matchButton(0, 0x5D, 0x7F, 0x90);
     assert.deepEqual(seen, []);
     browser.isOpen = () => true;
-    mapping.matchButton(0, 0x3E, 0x7F, 0x90);
+    mapping.matchButton(0, 0x5D, 0x7F, 0x90);
     assert.deepEqual(seen, [1, 0]);
+}
+
+// EQ knobs / Stem Level mode toggled per channel with SHIFT + HEADPHONES CUE.
+{
+    const {mapping, values} = load();
+    mapping.init();
+    // Default: EQ mode.
+    mapping.eqKnob(6, 0x07, 64, 0xB6, "[Channel1]");
+    close(values.get("[EqualizerRack1_[Channel1]_Effect1],parameter3"), 64 / 127);
+    // SHIFT + HEADPHONES CUE on deck 1 switches deck 1 to Stem Level mode only.
+    mapping.toggleEqStemMode(6, 0x60, 0x7F, 0x96, "[Channel1]");
+    assert.equal(mapping.eqStemMode[1], true);
+    assert.equal(mapping.eqStemMode[2], false);
+    assert.equal(values.get("[Skin],xdj_eq_stems1"), 1);
+    mapping.eqKnob(6, 0x07, 100, 0xB6, "[Channel1]"); // HI = Vocals (Stem4)
+    mapping.eqKnob(6, 0x0B, 80, 0xB6, "[Channel1]");  // MID = Instruments (Stem3) + Bass (Stem2)
+    mapping.eqKnob(6, 0x0F, 40, 0xB6, "[Channel1]");  // LOW = Drums (Stem1)
+    close(values.get("[Channel1_Stem4],volume"), 100 / 127);
+    close(values.get("[Channel1_Stem3],volume"), 80 / 127);
+    close(values.get("[Channel1_Stem2],volume"), 80 / 127);
+    close(values.get("[Channel1_Stem1],volume"), 40 / 127);
+    // Deck 2 is still in EQ mode.
+    mapping.eqKnob(6, 0x08, 90, 0xB6, "[Channel2]");
+    close(values.get("[EqualizerRack1_[Channel2]_Effect1],parameter3"), 90 / 127);
 }
 
 // XML: every script binding exists, and the addresses come from the manual.
@@ -521,7 +565,12 @@ function engine_set(values, _mapping, group, key, value) { values.set(`${group},
     has("0xB4", "0x02", "PioneerXDJR1.beatFxLevelMsb");
     has("0x91", "0x42", "PioneerXDJR1.selectPress");
     has("0x90", "0x56", "PioneerXDJR1.quantizeButton");
-    has("0x91", "0x3E", "PioneerXDJR1.matchButton");
+    has("0x90", "0x5D", "PioneerXDJR1.matchButton");
+    has("0x91", "0x5D", "PioneerXDJR1.matchButton");
+    has("0x96", "0x60", "PioneerXDJR1.toggleEqStemMode");
+    has("0x96", "0x61", "PioneerXDJR1.toggleEqStemMode");
+    has("0xB6", "0x07", "PioneerXDJR1.eqKnob");
+    has("0xB6", "0x0F", "PioneerXDJR1.eqKnob");
     has("0xB0", "0x40", "PioneerXDJR1.selectTurn");
     has("0xB1", "0x41", "PioneerXDJR1.selectTurn");
     has("0x94", "0x74", "PioneerXDJR1.keepLowsButton");

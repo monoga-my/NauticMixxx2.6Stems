@@ -32,6 +32,8 @@
 			<attribute config_key="[Skin],xdj_fx2_beat">5</attribute>
 			<attribute config_key="[Skin],xdj_fx1_roll">0</attribute>
 			<attribute config_key="[Skin],xdj_fx2_roll">0</attribute>
+			<attribute config_key="[Skin],xdj_eq_stems1">0</attribute>
+			<attribute config_key="[Skin],xdj_eq_stems2">0</attribute>
 			<attribute persist="true" config_key="[Master],skin_settings">0</attribute>
 			<attribute persist="true" config_key="[Skin],show_microphones">0</attribute>
 			<attribute persist="true" config_key="[VinylControl],show_vinylcontrol">0</attribute>
